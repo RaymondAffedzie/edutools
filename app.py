@@ -5,16 +5,21 @@ from flask_session import Session
 import opendataloader_pdf
 
 import score_sheet as ss
+import peace_links
+import peace_official
+import peace_fetch
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'edutools-dev-secret-2026')
-app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
+app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024
 app.config['SESSION_TYPE'] = 'filesystem'
 app.config['SESSION_FILE_DIR'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'flask_session')
 os.makedirs(app.config['SESSION_FILE_DIR'], exist_ok=True)
 Session(app)
 
 _dl_store = {}
+# Larger binary blobs (PEACE xlsx) kept outside the Flask session cookie/files.
+_peace_blob_store = {}
 
 
 # ── Shared helpers ───────────────────────────────────────────────────────────
@@ -301,6 +306,7 @@ def score_sheet_export():
 
     column_map = ss.build_isms_column_map(assessments, mapping_dict, isms_overrides)
     weeks = sorted({int(cm['output_week']) for cm in column_map})
+    plan = session.get('ss_peace_plan')
 
     return render_template(
         'score_sheet_export.html',
@@ -313,6 +319,11 @@ def score_sheet_export():
         preview_count=len(students),
         isms_weeks=weeks,
         mapped_count=len(mapping_dict),
+        peace_links=peace_links.load_links(),
+        selected_peace_sid=session.get('ss_peace_sid', ''),
+        peace_plan=plan,
+        peace_plan_rows=peace_official.plan_summary_rows(plan) if plan else [],
+        cdp_ready=peace_fetch.cdp_available(),
     )
 
 
@@ -443,8 +454,148 @@ def score_sheet_download_both():
     )
 
 
+def _require_score_session():
+    if not session.get('ss_mapping') or not session.get('ss_students'):
+        raise ValueError('Session expired. Please upload again.')
+
+
+def _build_plan_from_xlsx(xlsx_bytes: bytes) -> dict:
+    workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes)
+    info = peace_official.read_peace_roster(sheet)
+    plan = peace_official.build_write_plan(
+        info,
+        session.get('ss_students', []),
+        session.get('ss_assessments', []),
+        session.get('ss_mapping', {}),
+        ss.SLOT_KEY_TO_SECTION,
+        session.get('ss_metadata', {}),
+    )
+    peace_official.fill_previous_values(sheet, plan)
+    old_key = session.get('ss_peace_xlsx_key')
+    if old_key:
+        _peace_blob_store.pop(old_key, None)
+    blob_key = str(uuid.uuid4())
+    _peace_blob_store[blob_key] = xlsx_bytes
+    session['ss_peace_xlsx_key'] = blob_key
+    session['ss_peace_plan'] = plan
+    return plan
+
+
+@app.route('/score-sheet/peace-links', methods=['POST'])
+def score_sheet_peace_links():
+    try:
+        _require_score_session()
+        action = request.form.get('action', 'register')
+        if action == 'register':
+            sid = peace_links.register(
+                request.form.get('sheet_url', ''),
+                request.form.get('sheet_name', ''),
+            )
+            session['ss_peace_sid'] = sid
+            flash('PEACE link saved. Select it and fetch, or upload an Excel export.', 'success')
+        elif action == 'remove':
+            peace_links.remove(request.form.get('sheet_id', ''))
+            session.pop('ss_peace_sid', None)
+            flash('PEACE link removed.', 'success')
+        elif action == 'select':
+            sid = request.form.get('sheet_id', '')
+            if sid not in peace_links.load_links():
+                raise ValueError('Select a saved PEACE Sheet first.')
+            session['ss_peace_sid'] = sid
+            flash('PEACE Sheet selected.', 'success')
+        else:
+            raise ValueError('Unknown link action.')
+    except Exception as e:
+        flash(str(e), 'error')
+    return redirect(url_for('score_sheet_export'))
+
+
+@app.route('/score-sheet/peace-plan', methods=['POST'])
+def score_sheet_peace_plan():
+    """Build a write plan from uploaded PEACE xlsx or browser fetch."""
+    try:
+        _require_score_session()
+        source = request.form.get('source', 'upload')
+        xlsx_bytes = None
+
+        if source == 'upload':
+            f = request.files.get('peace_file')
+            if not f or not f.filename.lower().endswith('.xlsx'):
+                raise ValueError('Upload the original PEACE Sheet as Microsoft Excel (.xlsx).')
+            xlsx_bytes = f.read()
+        elif source == 'fetch':
+            sid = request.form.get('sheet_id') or session.get('ss_peace_sid')
+            if not sid:
+                raise ValueError('Select a saved PEACE Sheet first.')
+            session['ss_peace_sid'] = sid
+            xlsx_bytes = peace_fetch.fetch_peace_xlsx(sid)
+        else:
+            raise ValueError('Choose upload or fetch.')
+
+        if not xlsx_bytes:
+            raise ValueError('No PEACE workbook data received.')
+
+        plan = _build_plan_from_xlsx(xlsx_bytes)
+        if plan['errors']:
+            flash(
+                'Plan built with blocking issues: ' + '; '.join(plan['errors'][:3]),
+                'error',
+            )
+        elif not plan['writable']:
+            flash('No writable mappings against this PEACE sheet.', 'error')
+        else:
+            flash(
+                f"Preview ready: {plan['matched_students']} students matched, "
+                f"{len(plan['column_plans'])} assessment column(s) planned. "
+                'Review the diff, then apply.',
+                'success',
+            )
+    except Exception as e:
+        flash(str(e), 'error')
+    return redirect(url_for('score_sheet_export'))
+
+
+@app.route('/score-sheet/peace-apply', methods=['POST'])
+def score_sheet_peace_apply():
+    """Apply the planned writes and download the populated official PEACE xlsx."""
+    try:
+        _require_score_session()
+        plan = session.get('ss_peace_plan')
+        blob_key = session.get('ss_peace_xlsx_key')
+        if not plan or not blob_key or blob_key not in _peace_blob_store:
+            raise ValueError('Build a PEACE populate preview first.')
+        if not plan.get('writable'):
+            raise ValueError('Plan is not writable. Fix errors and rebuild the preview.')
+
+        confirm = (request.form.get('confirm_phrase') or '').strip().upper()
+        if confirm != 'POPULATE PEACE':
+            raise ValueError('Type POPULATE PEACE to confirm writing scores into the sheet workbook.')
+
+        xlsx_bytes = _peace_blob_store[blob_key]
+        workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes)
+        out = peace_official.apply_write_plan(workbook, sheet, plan)
+        meta = session.get('ss_metadata', {})
+        filename = (
+            f"{meta.get('class_name', 'CLASS')} PEACE populated "
+            f"{meta.get('academic_year', '')} {meta.get('term', '')}.xlsx"
+        ).strip()
+        # Keep plan for reference; clear blob after download payload prepared
+        return send_file(
+            io.BytesIO(out),
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            as_attachment=True,
+            download_name=filename,
+        )
+    except Exception as e:
+        flash(str(e), 'error')
+        return redirect(url_for('score_sheet_export'))
+
+
 @app.route('/score-sheet/done', methods=['POST'])
 def score_sheet_done():
+    key = session.get('ss_peace_xlsx_key')
+    if key:
+        _peace_blob_store.pop(key, None)
     ss.clear_ss_session(session)
     flash('Score sheet session cleared.', 'success')
     return redirect(url_for('score_sheet_upload'))

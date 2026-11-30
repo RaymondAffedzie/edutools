@@ -677,6 +677,10 @@ SS_SESSION_KEYS = (
     'ss_filename',
     'ss_inferred_class',
     'ss_inferred_subject',
+    'ss_peace_plan',
+    'ss_peace_xlsx',
+    'ss_peace_xlsx_key',
+    'ss_peace_sid',
 )
 
 
