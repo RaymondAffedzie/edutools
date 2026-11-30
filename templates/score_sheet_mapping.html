@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Map Assessments — Score Sheet — EduTools</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+    <style>
+        .mapping-wrap { max-width: 1020px; margin: 0 auto; padding: 0 40px 80px; }
+        .stepper { display: flex; align-items: center; gap: 0; margin-bottom: 36px; }
+        .step { display: flex; align-items: center; gap: 10px; flex: 1; }
+        .step-bubble {
+            width: 36px; height: 36px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-family: var(--font-head); font-size: 13px; font-weight: 700;
+            flex-shrink: 0; border: 2px solid var(--border);
+            color: var(--text-dim); background: var(--glass);
+        }
+        .step.active .step-bubble {
+            background: linear-gradient(135deg, #10b981, #059669);
+            border-color: transparent; color: white;
+            box-shadow: 0 0 16px rgba(16, 185, 129, 0.4);
+        }
+        .step.done .step-bubble {
+            background: rgba(16, 185, 129, 0.15); border-color: #10b981; color: #34d399;
+        }
+        .step-label { font-size: 13px; font-weight: 600; color: var(--text-dim); white-space: nowrap; }
+        .step.active .step-label { color: var(--text); }
+        .step.done .step-label { color: var(--text-muted); }
+        .step-connector { flex: 1; height: 1px; background: var(--border); margin: 0 8px; }
+        .step-connector.done { background: rgba(16, 185, 129, 0.4); }
+        .ps-card {
+            background: var(--glass); border: 1px solid var(--border);
+            border-radius: var(--radius-xl); padding: 28px 32px; margin-bottom: 20px;
+        }
+        .ps-card-title {
+            font-family: var(--font-head); font-size: 11px; font-weight: 700;
+            letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim);
+            margin-bottom: 20px; display: flex; align-items: center; gap: 8px;
+        }
+        .ps-card-title .material-icons-round { font-size: 16px; color: #10b981; }
+        .ps-alert-error {
+            padding: 0.85rem 1rem; background: rgba(220, 38, 38, 0.1); color: #fca5a5;
+            border-radius: var(--radius-sm); margin-bottom: 20px; border-left: 4px solid #dc2626;
+            font-size: 0.9rem;
+        }
+        .meta-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+        @media (max-width: 780px) { .meta-grid { grid-template-columns: 1fr 1fr; } }
+        @media (max-width: 480px) { .meta-grid { grid-template-columns: 1fr; } }
+        .ps-field label {
+            display: block; font-size: 0.75rem; font-weight: 700;
+            letter-spacing: 0.06em; text-transform: uppercase;
+            color: var(--text-dim); margin-bottom: 0.4rem;
+        }
+        .ps-field label .req { color: #f87171; margin-left: 2px; }
+        .ps-field input, .ps-field select {
+            width: 100%; padding: 0.6rem 0.75rem;
+            background: var(--glass-md); border: 1px solid var(--border);
+            border-radius: var(--radius-sm); font-size: 0.88rem;
+            font-family: var(--font-body); color: var(--text); outline: none;
+        }
+        .ps-field input:focus, .ps-field select:focus { border-color: #10b981; }
+        .ps-field select option { background: #0f2040; color: var(--text); }
+        .progress-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+        .progress-label { font-size: 0.8rem; color: var(--text-muted); }
+        .progress-pct { font-family: var(--font-head); font-size: 13px; font-weight: 700; color: #34d399; }
+        .progress-bar-wrap {
+            background: var(--glass-md); border-radius: 8px; height: 6px;
+            margin-bottom: 18px; overflow: hidden;
+        }
+        .progress-bar-fill {
+            height: 100%; background: linear-gradient(90deg, #10b981, #34d399);
+            border-radius: 8px; transition: width 0.35s ease;
+        }
+        .filter-bar {
+            display: flex; align-items: flex-start; flex-wrap: wrap; gap: 0.65rem;
+            padding: 0.75rem 1rem; background: rgba(16, 185, 129, 0.05);
+            border: 1px solid rgba(16, 185, 129, 0.2); border-radius: var(--radius-sm);
+            margin-bottom: 18px;
+        }
+        .filter-label {
+            font-weight: 700; color: #34d399; white-space: nowrap; padding-top: 0.15rem;
+            font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase;
+        }
+        .filter-checks { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; }
+        .toggle-label {
+            display: flex; align-items: center; gap: 0.35rem; cursor: pointer;
+            color: var(--text-muted); user-select: none; padding: 0.2rem 0.65rem;
+            border-radius: 6px; border: 1px solid var(--border); background: var(--glass);
+            font-size: 0.8rem;
+        }
+        .toggle-label:has(input:checked) {
+            background: rgba(16, 185, 129, 0.12); border-color: #10b981; color: #34d399; font-weight: 600;
+        }
+        .section-tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 18px; }
+        .tab-btn {
+            padding: 0.35rem 0.85rem; border: 1px solid var(--border); border-radius: 20px;
+            background: var(--glass); font-size: 0.8rem; font-family: var(--font-body);
+            color: var(--text-muted); cursor: pointer;
+        }
+        .tab-btn.active { background: rgba(16, 185, 129, 0.15); color: #34d399; border-color: #10b981; font-weight: 600; }
+        .section-panel { display: none; }
+        .section-panel.active { display: block; }
+        .slots-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+        .slot-row { display: flex; flex-direction: column; gap: 0.25rem; }
+        .slot-row label {
+            font-size: 0.72rem; font-weight: 700; color: var(--text-dim);
+            text-transform: uppercase; letter-spacing: 0.05em;
+        }
+        .slot-row select {
+            padding: 0.48rem 0.65rem; background: var(--glass-md); border: 1px solid var(--border);
+            border-radius: 6px; font-size: 0.82rem; font-family: var(--font-body);
+            color: var(--text); outline: none;
+        }
+        .slot-row select.mapped { border-color: #10b981; background: rgba(16, 185, 129, 0.07); }
+        .slot-row select option { background: #0f2040; color: var(--text); }
+        .student-badge {
+            display: inline-flex; align-items: center; gap: 6px;
+            background: rgba(16, 185, 129, 0.12); color: #34d399;
+            border: 1px solid rgba(16, 185, 129, 0.3); padding: 0.3rem 0.85rem;
+            border-radius: 20px; font-size: 0.82rem; font-weight: 600;
+        }
+        .footer-bar {
+            display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+            gap: 12px; padding: 18px 28px; background: var(--glass); border: 1px solid var(--border);
+            border-radius: var(--radius-xl); margin-top: 4px;
+        }
+        .ps-btn {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 0.7rem 1.5rem; font-size: 0.9rem; font-weight: 700;
+            font-family: var(--font-body); border: none; border-radius: var(--radius-md);
+            cursor: pointer; text-decoration: none;
+        }
+        .ps-btn-secondary { background: var(--glass-md); color: var(--text-muted); border: 1px solid var(--border); }
+        .ps-btn-primary {
+            background: linear-gradient(135deg, #10b981, #059669); color: white;
+            box-shadow: 0 4px 14px rgba(16, 185, 129, 0.25);
+        }
+        .mapping-note { font-size: 0.8rem; color: var(--text-dim); display: flex; align-items: center; gap: 5px; }
+
+        /* ISMS conflict panel */
+        .conflict-card {
+            border-color: rgba(251, 191, 36, 0.35) !important;
+            background: rgba(251, 191, 36, 0.04);
+        }
+        .conflict-card .ps-card-title .material-icons-round { color: var(--amber); }
+        .conflict-empty { font-size: 0.85rem; color: var(--text-muted); }
+        .conflict-item {
+            padding: 14px; margin-bottom: 12px; border: 1px solid rgba(251, 191, 36, 0.25);
+            border-radius: var(--radius-sm); background: rgba(251, 191, 36, 0.06);
+        }
+        .conflict-item:last-child { margin-bottom: 0; }
+        .conflict-title { font-size: 12px; font-weight: 700; color: var(--amber); margin-bottom: 8px; }
+        .conflict-cols { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+        .col-tag {
+            font-family: monospace; font-size: 11px; padding: 3px 8px;
+            background: var(--glass); border: 1px solid var(--border); border-radius: 4px;
+            color: var(--text-muted); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .radio-group { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.82rem; color: var(--text); margin-bottom: 8px; }
+        .radio-group label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+        .reassign-row {
+            display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+            font-size: 11px; margin-top: 6px; color: var(--text-muted);
+        }
+        .reassign-row input, .reassign-row select {
+            padding: 4px 6px; background: var(--glass-md); border: 1px solid var(--border);
+            border-radius: 4px; color: var(--text); font-size: 11px;
+        }
+        .char-note {
+            font-size: 0.78rem; color: var(--text-dim); margin-top: -8px; margin-bottom: 16px;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+    <div class="bg-canvas" aria-hidden="true">
+        <div class="bg-orb"></div>
+        <div class="bg-orb"></div>
+        <div class="bg-orb"></div>
+    </div>
+
+    <nav class="island-nav" aria-label="Main navigation">
+        <div class="nav-logo"><span class="material-icons-round">school</span></div>
+        <div class="nav-divider"></div>
+        <a href="/" class="nav-item" data-tooltip="Home"><span class="material-icons-round">home</span></a>
+        <a href="/group-generator" class="nav-item" data-tooltip="Group Generator"><span class="material-icons-round">group_work</span></a>
+        <a href="/student-picker" class="nav-item" data-tooltip="Student Picker"><span class="material-icons-round">how_to_reg</span></a>
+        <a href="/score-sheet" class="nav-item active" data-tooltip="Score Sheet"><span class="material-icons-round">table_chart</span></a>
+        <a href="/pdf-extractor" class="nav-item" data-tooltip="PDF Extractor"><span class="material-icons-round">picture_as_pdf</span></a>
+    </nav>
+
+    <div class="page-wrap">
+        <div class="mapping-wrap">
+            <div class="page-header" style="padding-left: 0; padding-right: 0;">
+                <div class="breadcrumb">
+                    <a href="/"><span class="material-icons-round">home</span> Home</a>
+                    <span class="material-icons-round">chevron_right</span>
+                    <a href="{{ url_for('score_sheet_upload') }}">Score Sheet</a>
+                    <span class="material-icons-round">chevron_right</span>
+                    <span>Map &amp; Resolve</span>
+                </div>
+                <div style="display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 4px;">
+                    <div>
+                        <h1>Map &amp; <span style="background: linear-gradient(135deg, #10b981, #34d399); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;">Resolve</span></h1>
+                        <p>Assign PEACE component slots, then resolve any ISMS week conflicts</p>
+                    </div>
+                    <span class="student-badge">
+                        <span class="material-icons-round">people</span>
+                        {{ student_count }} student{{ 's' if student_count != 1 else '' }}
+                    </span>
+                </div>
+            </div>
+
+            <div class="stepper">
+                <div class="step done">
+                    <div class="step-bubble"><span class="material-icons-round" style="font-size:16px;">check</span></div>
+                    <span class="step-label">Upload CSV</span>
+                </div>
+                <div class="step-connector done"></div>
+                <div class="step active">
+                    <div class="step-bubble">2</div>
+                    <span class="step-label">Map &amp; Resolve</span>
+                </div>
+                <div class="step-connector"></div>
+                <div class="step">
+                    <div class="step-bubble">3</div>
+                    <span class="step-label">Export</span>
+                </div>
+            </div>
+
+            {% with messages = get_flashed_messages(category_filter=['error']) %}
+              {% if messages %}
+                {% for msg in messages %}
+                  <div class="ps-alert-error">
+                      <span class="material-icons-round" style="font-size:16px;vertical-align:-3px;margin-right:6px;">warning</span>{{ msg }}
+                  </div>
+                {% endfor %}
+              {% endif %}
+            {% endwith %}
+
+            <form method="POST" action="{{ url_for('score_sheet_mapping') }}" id="mappingForm">
+                <input type="hidden" name="isms_overrides_json" id="ismsOverridesJson" value="{}">
+
+                <div class="ps-card">
+                    <div class="ps-card-title">
+                        <span class="material-icons-round">edit_note</span>
+                        Class Details
+                    </div>
+                    <div class="meta-grid">
+                        <div class="ps-field">
+                            <label>Class Name <span class="req">*</span></label>
+                            <input type="text" name="class_name" value="{{ inferred_class }}" placeholder="e.g. 10H1" required>
+                        </div>
+                        <div class="ps-field">
+                            <label>Academic Year <span class="req">*</span></label>
+                            <select name="academic_year" required>
+                                {% for yr in all_years %}
+                                <option value="{{ yr }}" {% if yr == detected_year %}selected{% endif %}>{{ yr }}</option>
+                                {% endfor %}
+                                {% if not all_years %}
+                                <option value="">— not detected —</option>
+                                {% endif %}
+                            </select>
+                        </div>
+                        <div class="ps-field">
+                            <label>Term <span class="req">*</span></label>
+                            <select name="term" required>
+                                {% for t in all_terms %}
+                                <option value="Term {{ t }}" {% if t == detected_term %}selected{% endif %}>Term {{ t }}</option>
+                                {% endfor %}
+                                {% if not all_terms %}
+                                <option value="">— not detected —</option>
+                                {% endif %}
+                            </select>
+                        </div>
+                        <div class="ps-field">
+                            <label>Subject (PEACE) <span class="req">*</span></label>
+                            <input type="text" name="subject" placeholder="e.g. Information and Communications Technology" required>
+                        </div>
+                        <div class="ps-field">
+                            <label>Subject ID (ISMS) <span class="req">*</span></label>
+                            <input type="text" name="subject_id" value="{{ inferred_subject_id }}" placeholder="e.g. ICT-Core" required>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ps-card">
+                    <div class="ps-card-title">
+                        <span class="material-icons-round">tune</span>
+                        PEACE Component Mapping
+                    </div>
+                    <p class="char-note">Assign each Classroom assessment to a PEACE slot (Homework 1–10, Classwork, …). This drives the PEACE sheet layout.</p>
+
+                    <div class="progress-header">
+                        <span class="progress-label">
+                            <span id="mappedCount">0</span> of <span id="progressTotal">{{ assessments | length }}</span> assessments mapped
+                        </span>
+                        <span class="progress-pct" id="progressPct">0%</span>
+                    </div>
+                    <div class="progress-bar-wrap">
+                        <div class="progress-bar-fill" id="progressFill" style="width:0%"></div>
+                    </div>
+
+                    <div class="filter-bar">
+                        <span class="filter-label">Filter:</span>
+                        <div class="filter-checks">
+                            {% for t, yr in term_years %}
+                            <label class="toggle-label">
+                                <input type="checkbox"
+                                       class="term-filter-cb"
+                                       data-filter-term="{{ t }}"
+                                       data-filter-year="{{ yr }}"
+                                       {% if t == detected_term and yr == detected_year %}checked{% endif %}
+                                       onchange="applyFilter()">
+                                Term {{ t }} &middot; {{ yr }}
+                            </label>
+                            {% endfor %}
+                        </div>
+                    </div>
+
+                    <div class="section-tabs" id="sectionTabs">
+                        {% set all_sections = main_sections + prog_sections %}
+                        {% for sec in all_sections %}
+                        <button type="button" class="tab-btn {% if loop.first %}active{% endif %}"
+                                data-section="{{ sec }}" onclick="showSection('{{ sec }}', this)">
+                            {{ sec }}
+                        </button>
+                        {% endfor %}
+                    </div>
+
+                    {% for sec in main_sections %}
+                    <div class="section-panel {% if loop.first %}active{% endif %}" id="panel-{{ sec | replace(' ', '-') }}">
+                        <div class="slots-grid">
+                            {% for i in range(1, 11) %}
+                            {% set slot_key = sec | lower | replace(' ', '') ~ '_' ~ i %}
+                            <div class="slot-row">
+                                <label>{{ sec }} {{ i }}</label>
+                                <select name="map_{{ slot_key }}" data-slot-key="{{ slot_key }}" data-section="{{ sec }}" onchange="onSelectChange(this)">
+                                    <option value="">— unassigned —</option>
+                                    {% for a in assessments %}
+                                    <option value="{{ a.id }}"
+                                            data-term="{{ a.term }}"
+                                            data-year="{{ a.year_code }}"
+                                            data-week="{{ a.week }}"
+                                            title="Week {{ a.week }} | Term {{ a.term }} | {{ a.points }} pts">
+                                        {{ a.display }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endfor %}
+
+                    {% for sec in prog_sections %}
+                    <div class="section-panel" id="panel-{{ sec | replace(' ', '-') | replace('/', '') }}">
+                        <div class="slots-grid">
+                            {% for i in range(1, 3) %}
+                            {% set slot_key = sec | lower | replace(' ', '') | replace('/', '') ~ '_' ~ i %}
+                            <div class="slot-row">
+                                <label>{{ sec }} {{ i }}</label>
+                                <select name="map_{{ slot_key }}" data-slot-key="{{ slot_key }}" data-section="{{ sec }}" onchange="onSelectChange(this)">
+                                    <option value="">— unassigned —</option>
+                                    {% for a in assessments %}
+                                    <option value="{{ a.id }}"
+                                            data-term="{{ a.term }}"
+                                            data-year="{{ a.year_code }}"
+                                            data-week="{{ a.week }}"
+                                            title="Week {{ a.week }} | Term {{ a.term }} | {{ a.points }} pts">
+                                        {{ a.display }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+
+                <div class="ps-card conflict-card" id="conflictCard">
+                    <div class="ps-card-title">
+                        <span class="material-icons-round">warning</span>
+                        ISMS Weekly Conflicts
+                    </div>
+                    <p class="char-note">When multiple mapped assessments share the same ISMS week and type, choose Sum or Reassign. Reassignment changes ISMS week/type only — PEACE slots stay as assigned.</p>
+                    <div id="conflictBody">
+                        <p class="conflict-empty" id="conflictEmpty">No conflicts. Map assessments above to see ISMS week collisions.</p>
+                    </div>
+                </div>
+
+                <div class="footer-bar">
+                    <a href="{{ url_for('score_sheet_upload') }}" class="ps-btn ps-btn-secondary">
+                        <span class="material-icons-round">arrow_back</span> Back
+                    </a>
+                    <span class="mapping-note">
+                        <span class="material-icons-round">info</span>
+                        Map at least one assessment, resolve conflicts, then continue.
+                    </span>
+                    <button type="submit" class="ps-btn ps-btn-primary" id="previewBtn">
+                        Continue to Export <span class="material-icons-round">arrow_forward</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+<script type="application/json" id="assessments-data">{{ assessments | tojson }}</script>
+<script type="application/json" id="section-to-isms">{{ section_to_isms | tojson }}</script>
+<script type="application/json" id="all-types-data">{{ all_types | tojson }}</script>
+<script>
+    const ALL_ASSESSMENTS = JSON.parse(document.getElementById('assessments-data').textContent);
+    const ASSESS_BY_ID = Object.fromEntries(ALL_ASSESSMENTS.map(a => [a.id, a]));
+    const SECTION_TO_ISMS = JSON.parse(document.getElementById('section-to-isms').textContent);
+    const ALL_TYPES = JSON.parse(document.getElementById('all-types-data').textContent);
+
+    // assessment_id -> {isms_week, isms_type, conflict_action}
+    let ismsOverrides = {};
+
+    function getAllSelects() {
+        return document.querySelectorAll('select[name^="map_"]');
+    }
+
+    function showSection(sec, btn) {
+        document.querySelectorAll('.section-panel').forEach(p => p.classList.remove('active'));
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        const panelId = 'panel-' + sec.replace(/ /g, '-').replace(/\//g, '');
+        const panel = document.getElementById(panelId);
+        if (panel) panel.classList.add('active');
+        btn.classList.add('active');
+    }
+
+    function getActivePairs() {
+        return Array.from(document.querySelectorAll('.term-filter-cb:checked')).map(cb => ({
+            term: cb.dataset.filterTerm,
+            year: cb.dataset.filterYear
+        }));
+    }
+
+    function applyFilter() {
+        const pairs = getActivePairs();
+        const showAll = pairs.length === 0;
+        getAllSelects().forEach(sel => {
+            Array.from(sel.options).forEach(opt => {
+                if (!opt.value) { opt.hidden = false; return; }
+                if (showAll) {
+                    opt.hidden = false;
+                } else {
+                    opt.hidden = !pairs.some(p =>
+                        String(opt.dataset.term) === String(p.term) &&
+                        opt.dataset.year === p.year
+                    );
+                }
+            });
+            if (sel.value && sel.options[sel.selectedIndex] && sel.options[sel.selectedIndex].hidden) {
+                sel.value = '';
+                sel.classList.remove('mapped');
+            }
+        });
+        syncDisabledOptions();
+        updateProgress();
+        recomputeConflicts();
+    }
+
+    function syncDisabledOptions() {
+        const allSelects = getAllSelects();
+        const selectedSet = new Set();
+        allSelects.forEach(s => { if (s.value) selectedSet.add(s.value); });
+        allSelects.forEach(s => {
+            const myVal = s.value;
+            Array.from(s.options).forEach(opt => {
+                if (!opt.value) return;
+                opt.disabled = selectedSet.has(opt.value) && opt.value !== myVal;
+            });
+        });
+    }
+
+    function getMappedEntries() {
+        const entries = [];
+        getAllSelects().forEach(sel => {
+            if (!sel.value) return;
+            const a = ASSESS_BY_ID[sel.value];
+            if (!a) return;
+            const section = sel.dataset.section;
+            const defaultType = SECTION_TO_ISMS[section];
+            const ov = ismsOverrides[sel.value] || {};
+            entries.push({
+                assessment_id: sel.value,
+                original: a.display,
+                week: parseInt(ov.isms_week || a.week),
+                type: ov.isms_type || defaultType,
+                conflict_action: ov.conflict_action || null,
+                default_week: a.week,
+                default_type: defaultType,
+            });
+        });
+        return entries;
+    }
+
+    function detectConflicts(entries) {
+        const groups = {};
+        for (const e of entries) {
+            if (!e.type || !e.week) continue;
+            const key = `${e.week}__${e.type}`;
+            (groups[key] = groups[key] || []).push(e);
+        }
+        return Object.entries(groups)
+            .filter(([, cols]) => cols.length > 1)
+            .map(([key, cols]) => {
+                const [week, type] = key.split('__');
+                return { key, week: parseInt(week), type, columns: cols };
+            });
+    }
+
+    function recomputeConflicts() {
+        const entries = getMappedEntries();
+        const conflicts = detectConflicts(entries);
+        const body = document.getElementById('conflictBody');
+
+        if (!conflicts.length) {
+            body.innerHTML = '<p class="conflict-empty" id="conflictEmpty">No conflicts. Map assessments above to see ISMS week collisions.</p>';
+            syncOverridesFromUi(conflicts);
+            return;
+        }
+
+        body.innerHTML = '';
+        conflicts.forEach(conflict => {
+            const div = document.createElement('div');
+            div.className = 'conflict-item';
+            div.dataset.conflictKey = conflict.key;
+
+            const title = document.createElement('div');
+            title.className = 'conflict-title';
+            title.textContent = `Week ${conflict.week} · ${conflict.type}`;
+            div.appendChild(title);
+
+            const colsDiv = document.createElement('div');
+            colsDiv.className = 'conflict-cols';
+            conflict.columns.forEach(cm => {
+                const s = document.createElement('span');
+                s.className = 'col-tag';
+                s.title = cm.original;
+                s.textContent = cm.original.length > 28 ? cm.original.slice(0, 28) + '…' : cm.original;
+                colsDiv.appendChild(s);
+            });
+            div.appendChild(colsDiv);
+
+            const prevAction = (ismsOverrides[conflict.columns[0].assessment_id] || {}).conflict_action === 'sum'
+                || conflict.columns.every(c => (ismsOverrides[c.assessment_id] || {}).conflict_action === 'sum')
+                ? 'sum' : ((ismsOverrides[conflict.columns[1]?.assessment_id] || {}).isms_week &&
+                           String((ismsOverrides[conflict.columns[1]?.assessment_id] || {}).isms_week) !== String(conflict.week)
+                           ? 'reassign' : 'sum');
+
+            // Prefer stored radio if present in DOM previously via overrides heuristic
+            let stored = 'sum';
+            const firstOv = ismsOverrides[conflict.columns[0].assessment_id];
+            if (firstOv && firstOv.conflict_action === 'sum') stored = 'sum';
+            else if (conflict.columns.slice(1).some(c => {
+                const o = ismsOverrides[c.assessment_id];
+                return o && (String(o.isms_week) !== String(conflict.week) || o.isms_type !== conflict.type);
+            })) stored = 'reassign';
+
+            const radioDiv = document.createElement('div');
+            radioDiv.className = 'radio-group';
+            radioDiv.innerHTML = `
+                <label><input type="radio" name="conflict_action_${conflict.key}" value="sum" ${stored === 'sum' ? 'checked' : ''}> Sum all scores</label>
+                <label><input type="radio" name="conflict_action_${conflict.key}" value="reassign" ${stored === 'reassign' ? 'checked' : ''}> Reassign</label>`;
+            div.appendChild(radioDiv);
+
+            const reassignDiv = document.createElement('div');
+            reassignDiv.style.display = stored === 'reassign' ? 'block' : 'none';
+            conflict.columns.slice(1).forEach((cm, i) => {
+                const ov = ismsOverrides[cm.assessment_id] || {};
+                const prevWeek = ov.isms_week || conflict.week;
+                const prevType = ov.isms_type || conflict.type;
+                const rRow = document.createElement('div');
+                rRow.className = 'reassign-row';
+                rRow.innerHTML = `
+                    <span style="font-family:monospace;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cm.original)}</span>
+                    <span>Week:</span>
+                    <input class="reassign-week" data-aid="${cm.assessment_id}" type="number" min="1" max="52" value="${prevWeek}" style="width:54px" />
+                    <span>Type:</span>
+                    <select class="reassign-type" data-aid="${cm.assessment_id}">
+                        ${ALL_TYPES.map(t => `<option value="${t}" ${prevType === t ? 'selected' : ''}>${t}</option>`).join('')}
+                    </select>`;
+                reassignDiv.appendChild(rRow);
+            });
+            div.appendChild(reassignDiv);
+
+            radioDiv.querySelectorAll('input').forEach(r => {
+                r.addEventListener('change', () => {
+                    reassignDiv.style.display = r.value === 'reassign' ? 'block' : 'none';
+                    syncOverridesFromUi(detectConflicts(getMappedEntries()));
+                });
+            });
+            reassignDiv.querySelectorAll('input, select').forEach(el => {
+                el.addEventListener('change', () => syncOverridesFromUi(detectConflicts(getMappedEntries())));
+                el.addEventListener('input', () => syncOverridesFromUi(detectConflicts(getMappedEntries())));
+            });
+
+            body.appendChild(div);
+        });
+        syncOverridesFromUi(conflicts);
+    }
+
+    function syncOverridesFromUi(conflicts) {
+        // Start from defaults: clear conflict-driven overrides for currently conflicting aids
+        const conflictAids = new Set(conflicts.flatMap(c => c.columns.map(x => x.assessment_id)));
+        const next = {};
+
+        // Preserve non-conflict manual overrides? For now only conflict-driven.
+        conflicts.forEach(conflict => {
+            const action = document.querySelector(`input[name="conflict_action_${conflict.key}"]:checked`)?.value || 'sum';
+            if (action === 'sum') {
+                conflict.columns.forEach(cm => {
+                    next[cm.assessment_id] = {
+                        isms_week: conflict.week,
+                        isms_type: conflict.type,
+                        conflict_action: 'sum',
+                    };
+                });
+            } else {
+                // Keep first at default week/type with first action
+                const first = conflict.columns[0];
+                next[first.assessment_id] = {
+                    isms_week: conflict.week,
+                    isms_type: conflict.type,
+                    conflict_action: 'first',
+                };
+                conflict.columns.slice(1).forEach(cm => {
+                    const weekEl = document.querySelector(`.reassign-week[data-aid="${cm.assessment_id}"]`);
+                    const typeEl = document.querySelector(`.reassign-type[data-aid="${cm.assessment_id}"]`);
+                    const newWeek = parseInt(weekEl?.value || conflict.week);
+                    const newType = typeEl?.value || conflict.type;
+                    next[cm.assessment_id] = {
+                        isms_week: newWeek,
+                        isms_type: newType,
+                        conflict_action: 'first',
+                    };
+                });
+            }
+        });
+
+        // Keep overrides for aids no longer in conflict only if they were reassigned away?
+        // Drop them — defaults from PEACE slot + header week apply.
+        ismsOverrides = next;
+        document.getElementById('ismsOverridesJson').value = JSON.stringify(ismsOverrides);
+    }
+
+    function esc(s) {
+        return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function onSelectChange(sel) {
+        sel.classList.toggle('mapped', sel.value !== '');
+        // Clear override for deselected assessment
+        if (!sel.value) {
+            // nothing specific
+        }
+        syncDisabledOptions();
+        updateProgress();
+        recomputeConflicts();
+    }
+
+    function updateProgress() {
+        const pairs = getActivePairs();
+        const showAll = pairs.length === 0;
+        const filteredTotal = showAll
+            ? ALL_ASSESSMENTS.length
+            : ALL_ASSESSMENTS.filter(a =>
+                pairs.some(p => String(a.term) === String(p.term) && a.year_code === p.year)
+              ).length;
+
+        const selectedIds = new Set();
+        getAllSelects().forEach(s => { if (s.value) selectedIds.add(s.value); });
+        const filteredMapped = showAll
+            ? selectedIds.size
+            : ALL_ASSESSMENTS.filter(a =>
+                selectedIds.has(a.id) &&
+                pairs.some(p => String(a.term) === String(p.term) && a.year_code === p.year)
+              ).length;
+
+        document.getElementById('mappedCount').textContent = filteredMapped;
+        document.getElementById('progressTotal').textContent = filteredTotal;
+        const pct = filteredTotal > 0 ? Math.round((filteredMapped / filteredTotal) * 100) : 0;
+        document.getElementById('progressFill').style.width = pct + '%';
+        document.getElementById('progressPct').textContent = pct + '%';
+    }
+
+    document.getElementById('mappingForm').addEventListener('submit', function(e) {
+        const valueCounts = {};
+        getAllSelects().forEach(s => { if (s.value) valueCounts[s.value] = (valueCounts[s.value] || 0) + 1; });
+        if (Object.values(valueCounts).some(v => v > 1)) {
+            e.preventDefault();
+            alert('Duplicate mappings detected. Each assessment can only be assigned to one PEACE slot.');
+            return;
+        }
+        if (!Object.keys(valueCounts).length) {
+            e.preventDefault();
+            alert('Please map at least one assessment before continuing.');
+            return;
+        }
+        // Final sync of overrides
+        syncOverridesFromUi(detectConflicts(getMappedEntries()));
+    });
+
+    document.addEventListener('DOMContentLoaded', () => {
+        applyFilter();
+    });
+</script>
+</body>
+</html>
