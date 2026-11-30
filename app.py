@@ -460,8 +460,8 @@ def _require_score_session():
 
 
 def _build_plan_from_xlsx(xlsx_bytes: bytes) -> dict:
-    workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes)
-    info = peace_official.read_peace_roster(sheet)
+    formula_wb, formula_sheet, cached_sheet, _cached_wb = peace_official.load_peace_pair(xlsx_bytes)
+    info = peace_official.read_peace_roster(formula_sheet, cached_sheet)
     plan = peace_official.build_write_plan(
         info,
         session.get('ss_students', []),
@@ -470,7 +470,7 @@ def _build_plan_from_xlsx(xlsx_bytes: bytes) -> dict:
         ss.SLOT_KEY_TO_SECTION,
         session.get('ss_metadata', {}),
     )
-    peace_official.fill_previous_values(sheet, plan)
+    peace_official.fill_previous_values(formula_sheet, plan, cached_sheet)
     old_key = session.get('ss_peace_xlsx_key')
     if old_key:
         _peace_blob_store.pop(old_key, None)
@@ -478,6 +478,8 @@ def _build_plan_from_xlsx(xlsx_bytes: bytes) -> dict:
     _peace_blob_store[blob_key] = xlsx_bytes
     session['ss_peace_xlsx_key'] = blob_key
     session['ss_peace_plan'] = plan
+    # Keep formula workbook path only via bytes; callers reload on apply.
+    _ = formula_wb
     return plan
 
 
@@ -492,7 +494,11 @@ def score_sheet_peace_links():
                 request.form.get('sheet_name', ''),
             )
             session['ss_peace_sid'] = sid
-            flash('PEACE link saved. Select it and fetch, or upload an Excel export.', 'success')
+            flash(
+                'PEACE link saved and selected. Next: Open in browser & sign in, '
+                'or upload a Microsoft Excel export and Preview.',
+                'success',
+            )
         elif action == 'remove':
             peace_links.remove(request.form.get('sheet_id', ''))
             session.pop('ss_peace_sid', None)
@@ -502,9 +508,30 @@ def score_sheet_peace_links():
             if sid not in peace_links.load_links():
                 raise ValueError('Select a saved PEACE Sheet first.')
             session['ss_peace_sid'] = sid
-            flash('PEACE Sheet selected.', 'success')
+            label = peace_links.load_links()[sid].get('label') or sid[-8:]
+            flash(
+                f'Selected “{label}”. Next: Open in browser (sign in if prompted), '
+                'then Fetch — or upload the Excel export and Preview.',
+                'success',
+            )
         else:
             raise ValueError('Unknown link action.')
+    except Exception as e:
+        flash(str(e), 'error')
+    return redirect(url_for('score_sheet_export'))
+
+
+@app.route('/score-sheet/peace-open', methods=['POST'])
+def score_sheet_peace_open():
+    """Launch/focus the debugging browser on the selected PEACE Sheet."""
+    try:
+        _require_score_session()
+        sid = request.form.get('sheet_id') or session.get('ss_peace_sid')
+        if not sid or sid not in peace_links.load_links():
+            raise ValueError('Select a saved PEACE Sheet first.')
+        session['ss_peace_sid'] = sid
+        result = peace_fetch.open_peace_sheet(sid)
+        flash(result.get('message') or 'Debugging browser opened.', 'success')
     except Exception as e:
         flash(str(e), 'error')
     return redirect(url_for('score_sheet_export'))
@@ -572,14 +599,13 @@ def score_sheet_peace_apply():
             raise ValueError('Type POPULATE PEACE to confirm writing scores into the sheet workbook.')
 
         xlsx_bytes = _peace_blob_store[blob_key]
-        workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes)
+        workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes, data_only=False)
         out = peace_official.apply_write_plan(workbook, sheet, plan)
         meta = session.get('ss_metadata', {})
         filename = (
             f"{meta.get('class_name', 'CLASS')} PEACE populated "
             f"{meta.get('academic_year', '')} {meta.get('term', '')}.xlsx"
         ).strip()
-        # Keep plan for reference; clear blob after download payload prepared
         return send_file(
             io.BytesIO(out),
             mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

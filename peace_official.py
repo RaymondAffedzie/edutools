@@ -9,11 +9,11 @@ from __future__ import annotations
 import io
 import math
 import re
-from copy import copy
 from typing import Any
 
-from openpyxl import Workbook, load_workbook
+from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.formula import ArrayFormula
 
 # Matches GCIHS peace_connector.FIELDS
 FIELDS = {
@@ -47,6 +47,14 @@ STUDENT_START = 14
 FIRST_ASSESS_COL = 11    # column K
 LAST_ASSESS_COL = 178    # column FV
 MAX_WEEK = 16
+MAX_ROSTER_SCAN = 1011
+
+# Google Sheets Excel exports often store formula text with a cached fallback:
+# =IFERROR(__xludf.DUMMYFUNCTION(...),"Active")
+_IFERROR_FALLBACK = re.compile(
+    r'^=(?:IFERROR|IFNA)\s*\(.*,\s*(?:"((?:[^"]|"")*)"|(-?\d+(?:\.\d+)?))\s*\)\s*$',
+    re.I | re.S,
+)
 
 
 def _blank(value) -> bool:
@@ -80,11 +88,56 @@ def _student_id_from_email(email: str) -> str:
 def _normalize_id(value) -> str:
     if value is None:
         return ''
+    if isinstance(value, bool):
+        return ''
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     if isinstance(value, int):
         return str(value)
-    return str(value).strip()
+    text = str(value).strip()
+    if text.startswith('='):
+        text = str(_unwrap_cell(text) or '').strip()
+    return text
+
+
+def _unwrap_cell(value):
+    """Resolve cached formula fallbacks / ArrayFormula wrappers to plain values."""
+    if isinstance(value, ArrayFormula):
+        value = getattr(value, 'text', None) or getattr(value, 'ref', None)
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value
+    text = str(value).strip()
+    if not text.startswith('='):
+        return value
+    m = _IFERROR_FALLBACK.match(text)
+    if not m:
+        return None
+    if m.group(1) is not None:
+        return m.group(1).replace('""', '"')
+    return _number(m.group(2))
+
+
+def _cell_value(sheet, row: int, col: int, cached_sheet=None):
+    """Prefer data_only cached value; fall back to IFERROR literal in formula sheet."""
+    if cached_sheet is not None:
+        v = cached_sheet.cell(row, col).value
+        if v is not None and not (isinstance(v, str) and v.startswith('=')):
+            return v
+    raw = sheet.cell(row, col).value
+    unwrapped = _unwrap_cell(raw)
+    return unwrapped if unwrapped is not None else raw
+
+
+def _truthy_my_students(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or '').strip().casefold() == 'true'
+
+
+def _is_active(value) -> bool:
+    return str(value or '').strip().casefold() == 'active'
 
 
 def _find_scoresheet(workbook):
@@ -106,45 +159,72 @@ def _find_scoresheet(workbook):
     )
 
 
-def load_peace_workbook(stream_or_bytes):
+def _bytes_io(stream_or_bytes):
     if isinstance(stream_or_bytes, (bytes, bytearray)):
-        stream = io.BytesIO(stream_or_bytes)
-    else:
-        stream = stream_or_bytes
-        if hasattr(stream, 'seek'):
-            stream.seek(0)
-    workbook = load_workbook(stream, data_only=False)
+        return io.BytesIO(stream_or_bytes)
+    stream = stream_or_bytes
+    if hasattr(stream, 'seek'):
+        stream.seek(0)
+    data = stream.read()
+    if hasattr(stream, 'seek'):
+        stream.seek(0)
+    return io.BytesIO(data)
+
+
+def load_peace_workbook(stream_or_bytes, *, data_only: bool = False):
+    stream = _bytes_io(stream_or_bytes)
+    workbook = load_workbook(stream, data_only=data_only)
     sheet = _find_scoresheet(workbook)
     return workbook, sheet
 
 
-def read_peace_roster(sheet) -> dict:
-    """Return metadata + active roster keyed by student_id."""
-    header = [sheet.cell(HEADER_ROW, c).value for c in range(1, 11)]
-    if header != HEADERS:
-        raise ValueError('Unexpected PEACE header layout; expected official scoresheet columns A–J.')
+def load_peace_pair(stream_or_bytes):
+    """Return (formula_workbook, formula_sheet, cached_sheet) for plan+apply."""
+    raw = _bytes_io(stream_or_bytes).getvalue()
+    formula_wb, formula_sheet = load_peace_workbook(raw, data_only=False)
+    try:
+        cached_wb, cached_sheet = load_peace_workbook(raw, data_only=True)
+    except Exception:
+        cached_wb, cached_sheet = None, None
+    return formula_wb, formula_sheet, cached_sheet, cached_wb
 
-    # Metadata often lives in early rows; best-effort from common cells
-    class_name = str(sheet.cell(1, 10).value or '').strip()
-    subject_name = str(sheet.cell(2, 10).value or '').strip()
-    year = str(sheet.cell(4, 10).value or '').strip()
-    term_raw = sheet.cell(5, 10).value
-    term = _number(term_raw)
+
+def read_peace_roster(sheet, cached_sheet=None) -> dict:
+    """Return metadata + active roster keyed by student_id.
+
+    Prefer data_only cached values (Google Excel exports). Fall back to IFERROR
+    literals embedded in formula text when caches are missing.
+    """
+    src = cached_sheet or sheet
+    header = [src.cell(HEADER_ROW, c).value for c in range(1, 11)]
+    if header != HEADERS:
+        # Formula sheet may still have plain headers
+        header = [sheet.cell(HEADER_ROW, c).value for c in range(1, 11)]
+        if header != HEADERS:
+            raise ValueError('Unexpected PEACE header layout; expected official scoresheet columns A–J.')
+
+    class_name = str(_cell_value(sheet, 1, 10, cached_sheet) or '').strip()
+    subject_name = str(_cell_value(sheet, 2, 10, cached_sheet) or '').strip()
+    year = str(_cell_value(sheet, 4, 10, cached_sheet) or '').strip()
+    term = _number(_cell_value(sheet, 5, 10, cached_sheet))
 
     roster = {}
     excluded = 0
-    for r in range(STUDENT_START, sheet.max_row + 1):
-        sid = _normalize_id(sheet.cell(r, 8).value)
-        surname = str(sheet.cell(r, 9).value or '').strip()
-        other = str(sheet.cell(r, 10).value or '').strip()
-        my_students = str(sheet.cell(r, 5).value or '').strip().casefold()
-        status = str(sheet.cell(r, 6).value or '').strip().casefold()
-        if not sid and not surname:
+    last_row = min(getattr(src, 'max_row', MAX_ROSTER_SCAN) or MAX_ROSTER_SCAN, MAX_ROSTER_SCAN)
+    for r in range(STUDENT_START, last_row + 1):
+        sid = _normalize_id(_cell_value(sheet, r, 8, cached_sheet))
+        surname = str(_cell_value(sheet, r, 9, cached_sheet) or '').strip()
+        other = str(_cell_value(sheet, r, 10, cached_sheet) or '').strip()
+        my_students = _cell_value(sheet, r, 5, cached_sheet)
+        status = _cell_value(sheet, r, 6, cached_sheet)
+
+        if not sid and not surname and not other and not _truthy_my_students(my_students):
             continue
-        if my_students != 'true' or status != 'active':
+        if not _truthy_my_students(my_students) or not _is_active(status):
             excluded += 1
             continue
         if not sid:
+            excluded += 1
             continue
         if sid in roster:
             raise ValueError(f'Duplicate Student ID in PEACE roster: {sid}')
@@ -153,18 +233,23 @@ def read_peace_roster(sheet) -> dict:
             'student_id': sid,
             'surname': surname,
             'other_names': other,
-            'class': str(sheet.cell(r, 4).value or '').strip(),
-            'subject_id': str(sheet.cell(r, 3).value or '').strip(),
-            'term': _number(sheet.cell(r, 2).value),
+            'class': str(_cell_value(sheet, r, 4, cached_sheet) or '').strip(),
+            'subject_id': str(_cell_value(sheet, r, 3, cached_sheet) or '').strip(),
+            'term': _number(_cell_value(sheet, r, 2, cached_sheet)),
         }
 
     columns = []
     for c in range(FIRST_ASSESS_COL, LAST_ASSESS_COL + 1):
-        kind = sheet.cell(HEADER_ROW, c).value
+        kind = _cell_value(sheet, HEADER_ROW, c, cached_sheet)
         if kind not in FIELDS:
             continue
-        tag = sheet.cell(TAG_ROW, c).value
-        denom = sheet.cell(DENOM_ROW, c).value
+        tag = _cell_value(sheet, TAG_ROW, c, cached_sheet)
+        denom = _cell_value(sheet, DENOM_ROW, c, cached_sheet)
+        # Count existing marks among active roster (helps avoid overwriting)
+        entered = 0
+        for entry in roster.values():
+            if not _blank(_cell_value(sheet, entry['row'], c, cached_sheet)):
+                entered += 1
         columns.append({
             'col': c,
             'letter': get_column_letter(c),
@@ -173,7 +258,8 @@ def read_peace_roster(sheet) -> dict:
             'week': _week_number(tag),
             'tag': tag,
             'denominator': _number(denom),
-            'occupied': not _blank(tag) or not _blank(denom),
+            'occupied': not _blank(tag) or not _blank(denom) or entered > 0,
+            'entered': entered,
         })
 
     return {
@@ -188,6 +274,46 @@ def read_peace_roster(sheet) -> dict:
     }
 
 
+def _match_students(students: list[dict], roster: dict) -> tuple[list, list]:
+    """Match Classroom students to PEACE rows by Student ID (email local-part)."""
+    # Index roster by casefold and hyphen-stripped forms
+    by_exact = {sid: entry for sid, entry in roster.items()}
+    by_fold = {sid.casefold(): entry for sid, entry in roster.items()}
+    by_compact = {re.sub(r'[\s-]+', '', sid).casefold(): entry for sid, entry in roster.items()}
+
+    matches = []
+    unmatched = []
+    used_rows = set()
+
+    for st in students:
+        email = str(st.get('Email Address', '')).strip()
+        sid = _student_id_from_email(email)
+        name = f"{st.get('Surname', '')} {st.get('First Name', '')}".strip()
+        if not sid:
+            unmatched.append({'name': name, 'reason': 'no ID'})
+            continue
+        entry = (
+            by_exact.get(sid)
+            or by_fold.get(sid.casefold())
+            or by_compact.get(re.sub(r'[\s-]+', '', sid).casefold())
+        )
+        if entry is None:
+            unmatched.append({'name': name, 'id': sid, 'reason': 'not in active PEACE roster'})
+            continue
+        if entry['row'] in used_rows:
+            unmatched.append({'id': sid, 'reason': 'ambiguous duplicate match'})
+            continue
+        used_rows.add(entry['row'])
+        matches.append({
+            'student_id': entry['student_id'],
+            'classroom_id': sid,
+            'row': entry['row'],
+            'classroom': st,
+            'peace': entry,
+        })
+    return matches, unmatched
+
+
 def build_write_plan(
     sheet_info: dict,
     students: list[dict],
@@ -199,54 +325,45 @@ def build_write_plan(
     """Plan cell writes from Score Sheet mapping onto an official PEACE sheet."""
     assess_by_id = {a['id']: a for a in assessments}
     roster = sheet_info['roster']
+    matches, unmatched_classroom = _match_students(students, roster)
 
-    # Match Classroom students → PEACE rows
-    matches = []
-    unmatched_classroom = []
-    used_rows = set()
-    for st in students:
-        email = str(st.get('Email Address', '')).strip()
-        sid = _student_id_from_email(email)
-        if not sid:
-            unmatched_classroom.append({'name': f"{st.get('Surname','')} {st.get('First Name','')}".strip(), 'reason': 'no ID'})
-            continue
-        if sid not in roster:
-            unmatched_classroom.append({'name': f"{st.get('Surname','')} {st.get('First Name','')}".strip(), 'id': sid, 'reason': 'not in active PEACE roster'})
-            continue
-        entry = roster[sid]
-        if entry['row'] in used_rows:
-            unmatched_classroom.append({'id': sid, 'reason': 'ambiguous duplicate match'})
-            continue
-        used_rows.add(entry['row'])
-        matches.append({
-            'student_id': sid,
-            'row': entry['row'],
-            'classroom': st,
-            'peace': entry,
-        })
-
-    # Column assignment for each mapped slot
     columns = list(sheet_info['columns'])
-    # Track which columns we reserve in this plan
     reserved = set()
     column_plans = []
     errors = []
     warnings = []
 
-    def find_column(kind: str, week: int):
-        # Prefer exact week+kind already tagged
+    def find_column(kind: str, week: int, denom_n: float):
+        """Prefer exact week+kind+denom; else first empty column of that kind.
+
+        Never reuse an occupied week+kind column when the denominator differs —
+        that overwrites a different assessment (common with duplicate week tags).
+        """
+        # 1) Exact kind + week + denominator
         for col in columns:
             if col['col'] in reserved:
                 continue
-            if col['kind'] == kind and col['week'] == week:
-                return col, False
-        # Else first empty column of that kind
+            if (
+                col['kind'] == kind
+                and col['week'] == week
+                and col['denominator'] == denom_n
+            ):
+                return col, 'exact'
+        # 2) Free / untagged column of that kind
         for col in columns:
             if col['col'] in reserved:
                 continue
             if col['kind'] == kind and not col['occupied']:
-                return col, True
-        return None, False
+                return col, 'empty'
+        # 3) Same week+kind but different denom — report conflict, do not overwrite
+        conflicts = [
+            col for col in columns
+            if col['col'] not in reserved
+            and col['kind'] == kind
+            and col['week'] == week
+            and col['occupied']
+        ]
+        return None, conflicts
 
     for slot_key, aid in mapping_dict.items():
         if not aid or aid not in assess_by_id:
@@ -269,12 +386,27 @@ def build_write_plan(
         if denom_n is None or denom_n <= 0:
             errors.append(f'{a["display"]}: missing positive denominator/points.')
             continue
+        # Normalize ints for comparison with sheet denominators
+        if denom_n == int(denom_n):
+            denom_n = int(denom_n)
 
-        col, needs_tag = find_column(kind, week)
+        col, how = find_column(kind, week, denom_n)
         if col is None:
-            errors.append(
-                f'No free {FIELDS[kind]} column for Week {week} ({a["display"]}).'
-            )
+            conflicts = how if isinstance(how, list) else []
+            if conflicts:
+                detail = ', '.join(
+                    f"{c['letter']} (denom {c['denominator']}, {c['entered']} scores)"
+                    for c in conflicts[:3]
+                )
+                errors.append(
+                    f'No free {FIELDS[kind]} column for Week {week} '
+                    f'({a["display"]}, denom {denom_n}). Existing: {detail}. '
+                    f'Use a free column or match the existing denominator.'
+                )
+            else:
+                errors.append(
+                    f'No free {FIELDS[kind]} column for Week {week} ({a["display"]}).'
+                )
             continue
         reserved.add(col['col'])
 
@@ -297,9 +429,12 @@ def build_write_plan(
                 'row': m['row'],
                 'student_id': m['student_id'],
                 'score': score if score != int(score) else int(score),
-                'previous': None,  # filled when applying against live cells
+                'previous': None,
             })
 
+        # Official sheet uses numeric week tags (2, 9, …), not "Week2"
+        needs_tag = how == 'empty' or col['week'] != week or _blank(col['tag'])
+        needs_denom = col['denominator'] != denom_n
         column_plans.append({
             'slot_key': slot_key,
             'assessment_id': aid,
@@ -307,14 +442,22 @@ def build_write_plan(
             'kind': kind,
             'field': FIELDS[kind],
             'week': week,
-            'week_tag': f'Week{week}',
-            'denominator': denom_n if denom_n != int(denom_n) else int(denom_n),
+            'week_tag': week,  # numeric — matches live PEACE convention
+            'denominator': denom_n,
             'col': col['col'],
             'letter': col['letter'],
-            'needs_tag': needs_tag or col['week'] != week or _blank(col['tag']),
-            'needs_denom': col['denominator'] != denom_n,
+            'match_mode': how,
+            'needs_tag': needs_tag,
+            'needs_denom': needs_denom,
             'scores': score_writes,
         })
+
+    if not roster:
+        errors.append(
+            'No active assigned students could be read from the PEACE sheet. '
+            'Use a Microsoft Excel export that includes calculated values '
+            '(File → Download → Microsoft Excel).'
+        )
 
     return {
         'meta': {
@@ -335,11 +478,11 @@ def build_write_plan(
     }
 
 
-def fill_previous_values(sheet, plan: dict) -> dict:
+def fill_previous_values(sheet, plan: dict, cached_sheet=None) -> dict:
     """Annotate plan with previous cell values for preview/diff."""
     for cp in plan['column_plans']:
         for s in cp['scores']:
-            prev = sheet.cell(s['row'], cp['col']).value
+            prev = _cell_value(sheet, s['row'], cp['col'], cached_sheet)
             s['previous'] = prev
     return plan
 
@@ -379,5 +522,6 @@ def plan_summary_rows(plan: dict) -> list[dict]:
             'score_count': len(cp['scores']),
             'needs_tag': cp['needs_tag'],
             'needs_denom': cp['needs_denom'],
+            'match_mode': cp.get('match_mode', ''),
         })
     return rows

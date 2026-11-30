@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import io
 import unittest
+from pathlib import Path
 
 from openpyxl import Workbook
 
 import peace_official as po
 import score_sheet as ss
+
+SAMPLE_PEACE = Path(
+    '/home/ubuntu/.cursor/projects/agent-repos-GCIHS-Results-Automation-Staff/uploads/'
+    '11H1_PEACE_SHEET_Information_and_Communications_Technology__2026_27_Term_1__1d1e.xlsx'
+)
 
 
 def _make_official_workbook(
@@ -33,7 +39,6 @@ def _make_official_workbook(
     for i, kind in enumerate(kinds):
         col = po.FIRST_ASSESS_COL + i
         ws.cell(po.HEADER_ROW, col).value = kind
-        # leave tag/denom empty so planner can claim free columns
 
     for i, st in enumerate(students):
         r = po.STUDENT_START + i
@@ -41,7 +46,7 @@ def _make_official_workbook(
         ws.cell(r, 2).value = 1
         ws.cell(r, 3).value = 'ICT01'
         ws.cell(r, 4).value = '11H1'
-        ws.cell(r, 5).value = st.get('my_students', 'true')
+        ws.cell(r, 5).value = st.get('my_students', True)
         ws.cell(r, 6).value = st.get('status', 'active')
         ws.cell(r, 7).value = st.get('sex', 'M')
         ws.cell(r, 8).value = st['student_id']
@@ -58,10 +63,10 @@ class PeaceOfficialTests(unittest.TestCase):
         raw = _make_official_workbook(students=[
             {'student_id': '1001', 'surname': 'Alpha', 'other': 'A'},
             {'student_id': '1002', 'surname': 'Beta', 'other': 'B', 'status': 'inactive'},
-            {'student_id': '1003', 'surname': 'Gamma', 'other': 'G', 'my_students': 'false'},
+            {'student_id': '1003', 'surname': 'Gamma', 'other': 'G', 'my_students': False},
         ])
-        _, sheet = po.load_peace_workbook(raw)
-        info = po.read_peace_roster(sheet)
+        _, sheet, cached, _ = po.load_peace_pair(raw)
+        info = po.read_peace_roster(sheet, cached)
         self.assertEqual(set(info['roster']), {'1001'})
         self.assertEqual(info['excluded'], 2)
 
@@ -70,8 +75,8 @@ class PeaceOfficialTests(unittest.TestCase):
             {'student_id': 'stu001', 'surname': 'Smith', 'other': 'Ann'},
             {'student_id': 'stu002', 'surname': 'Jones', 'other': 'Bob'},
         ])
-        _, sheet = po.load_peace_workbook(raw)
-        info = po.read_peace_roster(sheet)
+        _, sheet, cached, _ = po.load_peace_pair(raw)
+        info = po.read_peace_roster(sheet, cached)
 
         students = [
             {
@@ -115,16 +120,17 @@ class PeaceOfficialTests(unittest.TestCase):
         self.assertEqual(kinds, {'HW', 'CW'})
         for cp in plan['column_plans']:
             self.assertEqual(cp['week'], 3)
-            self.assertEqual(cp['week_tag'], 'Week3')
+            self.assertEqual(cp['week_tag'], 3)  # numeric tag
             self.assertEqual(cp['denominator'], 10)
+            self.assertEqual(cp['match_mode'], 'empty')
             self.assertTrue(cp['needs_tag'])
             self.assertEqual(len(cp['scores']), 2)
 
         wb, sheet = po.load_peace_workbook(raw)
         po.fill_previous_values(sheet, plan)
         out = po.apply_write_plan(wb, sheet, plan)
-        _, sheet2 = po.load_peace_workbook(out)
-        info2 = po.read_peace_roster(sheet2)
+        _, sheet2, cached2, _ = po.load_peace_pair(out)
+        info2 = po.read_peace_roster(sheet2, cached2)
         hw_cols = [c for c in info2['columns'] if c['kind'] == 'HW' and c['week'] == 3]
         cw_cols = [c for c in info2['columns'] if c['kind'] == 'CW' and c['week'] == 3]
         self.assertEqual(len(hw_cols), 1)
@@ -139,24 +145,30 @@ class PeaceOfficialTests(unittest.TestCase):
         self.assertEqual(sheet2.cell(r1, cw_cols[0]['col']).value, 7)
         self.assertEqual(sheet2.cell(r2, cw_cols[0]['col']).value, 6)
 
-    def test_reuse_existing_week_column(self):
-        raw = _make_official_workbook(students=[
-            {'student_id': 'stu001'},
-        ])
+    def test_reuse_exact_week_and_denom_only(self):
+        raw = _make_official_workbook(
+            students=[{'student_id': 'stu001'}],
+            assess_kinds=['HW', 'HW', 'HW', 'CW', 'CT'],
+        )
         wb, sheet = po.load_peace_workbook(raw)
-        # Pre-tag first HW column as Week5 / denom 10
-        sheet.cell(po.TAG_ROW, po.FIRST_ASSESS_COL).value = 'Week5'
+        # Pre-tag first HW as week 5 / denom 10 with a score
+        sheet.cell(po.TAG_ROW, po.FIRST_ASSESS_COL).value = 5
         sheet.cell(po.DENOM_ROW, po.FIRST_ASSESS_COL).value = 10
+        sheet.cell(po.STUDENT_START, po.FIRST_ASSESS_COL).value = 4
+        # Second HW occupied with different denom for same week — must not reuse
+        sheet.cell(po.TAG_ROW, po.FIRST_ASSESS_COL + 1).value = 5
+        sheet.cell(po.DENOM_ROW, po.FIRST_ASSESS_COL + 1).value = 20
         buf = io.BytesIO()
         wb.save(buf)
         raw = buf.getvalue()
 
-        _, sheet = po.load_peace_workbook(raw)
-        info = po.read_peace_roster(sheet)
+        _, sheet, cached, _ = po.load_peace_pair(raw)
+        info = po.read_peace_roster(sheet, cached)
         students = [{
             'Surname': 'X', 'First Name': 'Y',
             'Email Address': 'stu001@x.edu', 'HW1': '4',
         }]
+        # Matching denom → reuse first column
         assessments = [{
             'id': 'a1', 'display': 'HW', 'week': 5, 'points': 10, 'input_col': 'HW1',
         }]
@@ -164,10 +176,82 @@ class PeaceOfficialTests(unittest.TestCase):
             info, students, assessments, {'homework_1': 'a1'},
             ss.SLOT_KEY_TO_SECTION, {},
         )
-        self.assertTrue(plan['writable'])
+        self.assertTrue(plan['writable'], plan['errors'])
         self.assertEqual(plan['column_plans'][0]['col'], po.FIRST_ASSESS_COL)
+        self.assertEqual(plan['column_plans'][0]['match_mode'], 'exact')
         self.assertFalse(plan['column_plans'][0]['needs_tag'])
         self.assertFalse(plan['column_plans'][0]['needs_denom'])
+
+        # Different denom → must claim an empty HW column, not overwrite week-5/20
+        assessments2 = [{
+            'id': 'a2', 'display': 'HW2', 'week': 5, 'points': 15, 'input_col': 'HW1',
+        }]
+        plan2 = po.build_write_plan(
+            info, students, assessments2, {'homework_1': 'a2'},
+            ss.SLOT_KEY_TO_SECTION, {},
+        )
+        self.assertTrue(plan2['writable'], plan2['errors'])
+        self.assertEqual(plan2['column_plans'][0]['match_mode'], 'empty')
+        self.assertNotEqual(plan2['column_plans'][0]['col'], po.FIRST_ASSESS_COL)
+        self.assertNotEqual(plan2['column_plans'][0]['col'], po.FIRST_ASSESS_COL + 1)
+
+    def test_real_11h1_sheet_roster_and_no_overwrite_wrong_denom(self):
+        if not SAMPLE_PEACE.exists():
+            self.skipTest('sample PEACE xlsx not available')
+        raw = SAMPLE_PEACE.read_bytes()
+        _, sheet, cached, _ = po.load_peace_pair(raw)
+        info = po.read_peace_roster(sheet, cached)
+        self.assertGreaterEqual(len(info['roster']), 20)
+        self.assertIn('12207-074', info['roster'])
+        self.assertEqual(info['class_name'], '11H1')
+
+        # Classroom-style students using PEACE IDs as email local-parts
+        students = [
+            {
+                'Surname': 'ADDAE-MENSAH', 'First Name': 'Michael',
+                'Email Address': '12207-074@school.edu',
+                'HW_NEW': '2', 'CW_NEW': '4',
+            },
+            {
+                'Surname': 'ADDO', 'First Name': 'Belisma',
+                'Email Address': '12510-015@school.edu',
+                'HW_NEW': '3', 'CW_NEW': '5',
+            },
+        ]
+        # Week 2 HW with denom 10 should NOT reuse K (week 2 denom 3)
+        assessments = [
+            {'id': 'a1', 'display': 'HW new', 'week': 2, 'points': 10, 'input_col': 'HW_NEW'},
+            {'id': 'a2', 'display': 'CW new', 'week': 2, 'points': 8, 'input_col': 'CW_NEW'},
+        ]
+        plan = po.build_write_plan(
+            info, students, assessments,
+            {'homework_1': 'a1', 'classwork_1': 'a2'},
+            ss.SLOT_KEY_TO_SECTION, {},
+        )
+        self.assertTrue(plan['writable'], plan['errors'])
+        self.assertEqual(plan['matched_students'], 2)
+        letters = {cp['letter'] for cp in plan['column_plans']}
+        self.assertNotIn('K', letters)   # existing HW week2 denom 3
+        self.assertNotIn('AG', letters)  # existing CW week2 denom 4
+        self.assertNotIn('AH', letters)  # existing CW week2 denom 5
+        for cp in plan['column_plans']:
+            self.assertEqual(cp['match_mode'], 'empty')
+
+        # Exact denom match should reuse K
+        plan_exact = po.build_write_plan(
+            info, students,
+            [{'id': 'a1', 'display': 'HW existing', 'week': 2, 'points': 3, 'input_col': 'HW_NEW'}],
+            {'homework_1': 'a1'},
+            ss.SLOT_KEY_TO_SECTION, {},
+        )
+        self.assertTrue(plan_exact['writable'], plan_exact['errors'])
+        self.assertEqual(plan_exact['column_plans'][0]['letter'], 'K')
+        self.assertEqual(plan_exact['column_plans'][0]['match_mode'], 'exact')
+
+    def test_unwrap_iferror_fallback(self):
+        self.assertEqual(po._unwrap_cell('=IFERROR(__xludf.DUMMYFUNCTION("x"),"Active")'), 'Active')
+        self.assertEqual(po._unwrap_cell('=IFERROR(__xludf.DUMMYFUNCTION("""COMPUTED_VALUE"""),"12207-074")'), '12207-074')
+        self.assertEqual(po._unwrap_cell(True), True)
 
     def test_peace_links_sheet_id(self):
         import peace_links
