@@ -185,6 +185,8 @@ def score_sheet_upload():
         session['ss_detected_term'] = parsed['detected_term']
         session['ss_detected_year'] = parsed['detected_year']
         session['ss_filename'] = file.filename
+        session['ss_inferred_class'] = parsed.get('inferred_class', '')
+        session['ss_inferred_subject'] = parsed.get('inferred_subject', '')
 
         return redirect(url_for('score_sheet_mapping'))
 
@@ -210,10 +212,14 @@ def score_sheet_mapping():
     all_years = sorted({ty[1] for ty in term_years if ty[1]})
     all_terms = sorted({ty[0] for ty in term_years})
 
-    # Infer defaults from filename: Subject_ID_Class.csv style
+    # Prefer title-row inference from Classroom Marks; fall back to filename
     name_parts = os.path.splitext(filename)[0].split('_')
     inferred_subject_id = f"{name_parts[0]}-{name_parts[1]}" if len(name_parts) >= 2 else ''
-    inferred_class = name_parts[2] if len(name_parts) >= 3 else ''
+    inferred_class = (
+        session.get('ss_inferred_class')
+        or (name_parts[2] if len(name_parts) >= 3 else '')
+    )
+    inferred_subject = session.get('ss_inferred_subject', '')
 
     if request.method == 'POST':
         meta = {
@@ -267,6 +273,7 @@ def score_sheet_mapping():
         all_years=all_years,
         all_terms=all_terms,
         inferred_class=inferred_class,
+        inferred_subject=inferred_subject,
         inferred_subject_id=inferred_subject_id,
         section_to_isms=ss.SECTION_TO_ISMS,
         slot_key_to_section=ss.SLOT_KEY_TO_SECTION,

@@ -12,9 +12,10 @@ import pandas as pd
 
 # ── Assessment / ISMS constants ──────────────────────────────────────────────
 ASSESSMENT_TYPES = {
-    'homework': 'Homework', 'classwork': 'Classwork',
+    'homework': 'Homework', 'classwork': 'Classwork', 'class work': 'Classwork',
     'class test': 'ClassTest', 'classtest': 'ClassTest',
-    'project': 'Project', 'mcq': 'MCQ', 'essay': 'Essay',
+    'project': 'Project', 'group project': 'Project', 'assignment': 'Project',
+    'mcq': 'MCQ', 'essay': 'Essay',
     'mixed': 'Mixed', 'orals': 'Orals', 'oral': 'Orals',
 }
 ALL_TYPES = ['Homework', 'Classwork', 'ClassTest', 'Project', 'MCQ', 'Essay', 'Mixed', 'Orals']
@@ -27,10 +28,12 @@ OUTPUT_COLUMNS = [
 BEHAVIOURAL_COLS = ['Attendance', 'Participation', 'Effort', 'Qualitywork', 'Attitude', 'Performance']
 COLUMN_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)\.([\d/]+)\s*[-\u2013]?\s*(.+)$')
 META_COLS = {
-    'surname', 'last name', 'first name', 'firstname', 'given name',
-    'email', 'email address', 'id', 'student id', '',
+    'surname', 'last name', 'first name', 'firstname', 'given name', 'other names',
+    'email', 'email address', 'id', 'student id', 'average', 'class average', '',
 }
 REQUIRED_STUDENT_COLS = ['Surname', 'First Name', 'Email Address']
+# Google Classroom Marks export: scores begin at column E (0-based index 4)
+GC_SCORE_START_COL = 4
 
 # PEACE section → ISMS type
 SECTION_TO_ISMS = {
@@ -60,6 +63,10 @@ def detect_atype(label: str):
     return None
 
 
+def _is_progressive(label: str) -> bool:
+    return 'progressive' in label.strip().lower()
+
+
 def _year_code_from_raw(year_raw: str) -> str:
     year_raw = (year_raw or '').strip()
     if '/' not in year_raw:
@@ -67,6 +74,13 @@ def _year_code_from_raw(year_raw: str) -> str:
     a, b = year_raw.split('/', 1)
     a, b = a.strip(), b.strip()
     return f"20{a}_{b}" if len(a) == 2 else f"{a}_{b}"
+
+
+def _cell(val) -> str:
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ''
+    text = str(val).strip()
+    return '' if text.lower() in ('nan', 'none') else text
 
 
 def _dedupe_headers(headers) -> list:
@@ -81,6 +95,102 @@ def _dedupe_headers(headers) -> list:
             seen[key] = 0
             unique.append(key)
     return unique
+
+
+def _looks_named_header_row(row) -> bool:
+    """True when row 0 has named student columns (legacy Giblib layout)."""
+    lowered = {_cell(c).lower() for c in row[:6]}
+    return 'surname' in lowered or 'last name' in lowered
+
+
+def _looks_assessment_header(text: str) -> bool:
+    text = _cell(text)
+    if not text:
+        return False
+    return bool(COLUMN_RE.match(text)) or (
+        ('.' in text.split()[0] if text.split() else False)
+        and (' - ' in text or '\u2013' in text)
+    )
+
+
+def _parse_assessment_header(col: str):
+    """Return term/week/lesson/year/label or None."""
+    col = _cell(col)
+    if not col:
+        return None
+    m = COLUMN_RE.match(col)
+    if m:
+        term, week, lesson, year, label = m.groups()
+        return int(term), int(week), int(lesson), year.strip(), label.strip()
+
+    if ' - ' not in col and '\u2013' not in col:
+        return None
+    sep = ' - ' if ' - ' in col else '\u2013'
+    code, label = col.split(sep, 1)
+    parts = code.strip().split('.')
+    if len(parts) < 2:
+        return None
+    try:
+        term, week = int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+    lesson = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 0
+    year = parts[3].strip() if len(parts) >= 4 else ''
+    return term, week, lesson, year, label.strip()
+
+
+def _infer_from_title(title: str) -> tuple[str, str]:
+    """Infer (subject_hint, class_name) from 'ICT  (WW) - 11H1' style titles."""
+    title = _cell(title)
+    if not title:
+        return '', ''
+    if ' - ' in title:
+        left, right = title.rsplit(' - ', 1)
+        return left.strip(), right.strip()
+    return title, ''
+
+
+def _infer_year_from_label(label: str) -> str:
+    """Extract year_code from 'YEAR 11H1-2026/27' style cells."""
+    label = _cell(label)
+    m = re.search(r'(\d{2,4})\s*/\s*(\d{2,4})', label)
+    if not m:
+        return ''
+    return _year_code_from_raw(f'{m.group(1)}/{m.group(2)}')
+
+
+def _build_assessment_entry(col: str, col_idx: int, points_row) -> dict | None:
+    parsed = _parse_assessment_header(col)
+    if parsed is None:
+        return None
+    term, week, lesson, year, label = parsed
+    atype = detect_atype(label)
+    is_prog = _is_progressive(label)
+    cat = 'progressive' if is_prog else ('standard' if atype else 'ambiguous')
+
+    pts_raw = points_row[col_idx] if col_idx < len(points_row) else ''
+    pts_raw = _cell(pts_raw)
+    try:
+        pts = float(pts_raw) if pts_raw else 0.0
+    except (ValueError, TypeError):
+        pts = 0.0
+
+    return {
+        'id': str(uuid.uuid4()),
+        'display': col,
+        'original_header': col,
+        'input_col': col,
+        'index': col_idx,
+        'points': pts,
+        'week': week,
+        'term': term,
+        'lesson': lesson,
+        'year': year,
+        'year_code': _year_code_from_raw(year),
+        'label': label,
+        'atype': atype,
+        'category': cat,
+    }
 
 
 def _build_slots():
@@ -125,12 +235,169 @@ SLOT_KEY_TO_SECTION = {
 }
 
 
-def parse_classroom_csv(file_bytes: bytes) -> dict:
-    """Parse a Google Classroom / Giblib detailed-scores CSV.
+def _parse_legacy_named_csv(raw) -> dict:
+    """Legacy layout: row0 named headers, row1 dates, row2 points, row3+ students."""
+    headers = _dedupe_headers([_cell(h) for h in raw.iloc[0].tolist()])
+    points_row = [_cell(v) for v in raw.iloc[2].tolist()]
+    student_df = raw.iloc[3:].copy()
+    student_df.columns = headers
+    student_df = student_df.reset_index(drop=True).fillna('').astype(str)
 
-    Returns a dict with assessments, students (records), headers, points,
-    detected term/year, and student_count.
-    Raises ValueError on validation failure.
+    # Normalize common aliases to canonical keys
+    rename = {}
+    for h in headers:
+        low = h.lower()
+        if low in ('surname', 'last name') and 'Surname' not in student_df.columns:
+            rename[h] = 'Surname'
+        elif low in ('first name', 'firstname', 'given name', 'other names') and 'First Name' not in student_df.columns:
+            rename[h] = 'First Name'
+        elif low in ('email', 'email address') and 'Email Address' not in student_df.columns:
+            rename[h] = 'Email Address'
+    if rename:
+        student_df = student_df.rename(columns=rename)
+        headers = [rename.get(h, h) for h in headers]
+
+    for col in REQUIRED_STUDENT_COLS:
+        if col not in student_df.columns:
+            raise ValueError(f'Missing required column: "{col}"')
+
+    assessments = []
+    for col_idx, col in enumerate(headers):
+        if col in REQUIRED_STUDENT_COLS or col.lower() in META_COLS:
+            continue
+        entry = _build_assessment_entry(col, col_idx, points_row)
+        if entry:
+            assessments.append(entry)
+
+    students = []
+    for _, row in student_df.iterrows():
+        surname = _cell(row.get('Surname', ''))
+        email = _cell(row.get('Email Address', ''))
+        if not surname and not email:
+            continue
+        if surname.lower() in ('class average', 'average'):
+            continue
+        students.append({k: _cell(v) for k, v in row.to_dict().items()})
+
+    return {
+        'headers': headers,
+        'assessments': assessments,
+        'students': students,
+        'inferred_class': '',
+        'inferred_subject': '',
+        'format': 'legacy_named',
+    }
+
+
+def _parse_classroom_marks_csv(raw) -> dict:
+    """Google Classroom Marks export (positional A–D + codes on row 2).
+
+    Row 0: subject / class title (optional dates in trailing cells)
+    Row 1: assessment codes from column E; A may hold YEAR … label
+    Row 2: max points from column E
+    Row 3: empty
+    Row 4: class average
+    Row 5+: students — A surname, B other names, C email/ID, D average, E+ scores
+    """
+    if len(raw) < 6:
+        raise ValueError(
+            'Classroom Marks CSV must include title, assessment, points, '
+            'blank, average, and student rows.'
+        )
+
+    title = _cell(raw.iat[0, 0])
+    inferred_subject, inferred_class = _infer_from_title(title)
+    year_label = _cell(raw.iat[1, 0])
+    sheet_year = _infer_year_from_label(year_label)
+
+    # Prefer class from YEAR label when title class is empty
+    year_class_m = re.search(r'YEAR\s+([^\s-]+)', year_label, re.I)
+    if year_class_m and not inferred_class:
+        inferred_class = year_class_m.group(1)
+
+    header_row = [_cell(v) for v in raw.iloc[1].tolist()]
+    points_row = [_cell(v) for v in raw.iloc[2].tolist()]
+
+    # Build synthetic unique headers for score columns
+    synthetic = ['Surname', 'First Name', 'Email Address', 'Average']
+    assessments = []
+    score_headers = []
+    for col_idx in range(GC_SCORE_START_COL, len(header_row)):
+        col = header_row[col_idx]
+        if not _looks_assessment_header(col):
+            # Keep placeholder so column indices stay aligned
+            score_headers.append(f'__skip_{col_idx}')
+            continue
+        # Deduplicate display names
+        display = col
+        n = 1
+        existing = {a['original_header'] for a in assessments}
+        while display in existing:
+            n += 1
+            display = f'{col}.{n}'
+        entry = _build_assessment_entry(display, col_idx, points_row)
+        if not entry:
+            score_headers.append(f'__skip_{col_idx}')
+            continue
+        # Preserve original display text for UI (without .n suffix if first)
+        entry['display'] = col
+        entry['original_header'] = display
+        entry['input_col'] = display
+        if sheet_year and not entry['year_code']:
+            entry['year_code'] = sheet_year
+        assessments.append(entry)
+        score_headers.append(display)
+
+    headers = synthetic + score_headers
+
+    # Find first student row: after blank + class average rows
+    start_row = 5
+    for ridx in range(3, min(len(raw), 10)):
+        c0 = _cell(raw.iat[ridx, 0]).lower()
+        if c0 in ('', 'class average', 'average'):
+            continue
+        # Likely a student once we have a non-meta first cell
+        start_row = ridx
+        break
+
+    students = []
+    width = int(raw.shape[1])
+    for ridx in range(start_row, len(raw)):
+        row_vals = [_cell(raw.iat[ridx, c]) for c in range(width)]
+        surname = row_vals[0] if row_vals else ''
+        first = row_vals[1] if len(row_vals) > 1 else ''
+        email = row_vals[2] if len(row_vals) > 2 else ''
+        if not surname and not email:
+            continue
+        if surname.lower() in ('class average', 'average', 'open classroom'):
+            continue
+        record = {
+            'Surname': surname,
+            'First Name': first,
+            'Email Address': email,
+            'Average': row_vals[3] if len(row_vals) > 3 else '',
+        }
+        for col_idx, header in enumerate(score_headers, start=GC_SCORE_START_COL):
+            if header.startswith('__skip_'):
+                continue
+            record[header] = row_vals[col_idx] if col_idx < len(row_vals) else ''
+        students.append(record)
+
+    return {
+        'headers': headers,
+        'assessments': assessments,
+        'students': students,
+        'inferred_class': inferred_class,
+        'inferred_subject': inferred_subject,
+        'format': 'classroom_marks',
+    }
+
+
+def parse_classroom_csv(file_bytes: bytes) -> dict:
+    """Parse a Google Classroom Marks export or legacy named-header CSV.
+
+    Returns assessments, students, detected term/year, and optional inferred
+    class/subject. Raises ValueError on validation failure.
     """
     try:
         raw = pd.read_csv(io.BytesIO(file_bytes), header=None, dtype=str)
@@ -139,79 +406,36 @@ def parse_classroom_csv(file_bytes: bytes) -> dict:
 
     if len(raw) < 4:
         raise ValueError(
-            'CSV must have at least 4 rows (headers, dates, points, 1+ students).'
+            'CSV must have at least 4 rows (headers/meta, points, and students).'
         )
 
-    headers = _dedupe_headers(raw.iloc[0].tolist())
-    points_row = raw.iloc[2].tolist()
-    student_df = raw.iloc[3:].copy()
-    student_df.columns = headers
-    student_df = student_df.reset_index(drop=True).fillna('').astype(str)
+    row0 = raw.iloc[0].tolist()
+    if _looks_named_header_row(row0):
+        parsed = _parse_legacy_named_csv(raw)
+    else:
+        # Classroom Marks: assessment codes live on row 1 from column E
+        row1 = raw.iloc[1].tolist() if len(raw) > 1 else []
+        has_codes = any(
+            _looks_assessment_header(_cell(c))
+            for c in row1[GC_SCORE_START_COL:GC_SCORE_START_COL + 5]
+        )
+        if not has_codes:
+            raise ValueError(
+                'Unrecognized CSV layout. Expected Google Classroom Marks export '
+                '(assessment codes on row 2 from column E) or a named-header sheet '
+                'with Surname / First Name / Email Address columns.'
+            )
+        parsed = _parse_classroom_marks_csv(raw)
 
-    for col in REQUIRED_STUDENT_COLS:
-        if col not in headers:
-            raise ValueError(f'Missing required column: "{col}"')
-
-    assessments = []
-    for col_idx, col in enumerate(headers):
-        if col in REQUIRED_STUDENT_COLS or not str(col).strip():
-            continue
-        m = COLUMN_RE.match(str(col).strip())
-        if not m:
-            # Also accept " - " style used by PEACE parser for non-regex edge cases
-            if ' - ' not in str(col) and '\u2013' not in str(col):
-                continue
-            # Fallback: try PEACE-style split
-            sep = ' - ' if ' - ' in str(col) else '\u2013'
-            code, label = str(col).split(sep, 1)
-            parts = code.strip().split('.')
-            if len(parts) < 2:
-                continue
-            try:
-                term, week = int(parts[0]), int(parts[1])
-            except ValueError:
-                continue
-            lesson = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 0
-            year = parts[3].strip() if len(parts) >= 4 else ''
-            label = label.strip()
-        else:
-            term, week, lesson, year, label = m.groups()
-            term, week, lesson = int(term), int(week), int(lesson)
-            year, label = year.strip(), label.strip()
-
-        atype = detect_atype(label)
-        is_prog = label.lower().startswith('progressive')
-        cat = 'progressive' if is_prog else ('standard' if atype else 'ambiguous')
-
-        pts_raw = points_row[col_idx] if col_idx < len(points_row) else ''
-        try:
-            pts = float(pts_raw) if pts_raw and str(pts_raw).strip() not in ('', 'nan') else 0.0
-        except (ValueError, TypeError):
-            pts = 0.0
-
-        assessments.append({
-            'id': str(uuid.uuid4()),
-            'display': col,
-            'original_header': col,
-            'input_col': col,
-            'index': col_idx,
-            'points': pts,
-            'week': week,
-            'term': term,
-            'lesson': lesson,
-            'year': year,
-            'year_code': _year_code_from_raw(year),
-            'label': label,
-            'atype': atype,
-            'category': cat,
-        })
-
+    assessments = parsed['assessments']
+    students = parsed['students']
     if not assessments:
         raise ValueError(
             'No valid assessment columns found (expected format: "T.W.L.YY/YY - Type Name").'
         )
+    if not students:
+        raise ValueError('No student rows found in the CSV.')
 
-    students = student_df.to_dict(orient='records')
     ty_counts = Counter(
         (a['term'], a['year_code']) for a in assessments if a.get('year_code')
     )
@@ -219,16 +443,18 @@ def parse_classroom_csv(file_bytes: bytes) -> dict:
         dominant_term, dominant_year = ty_counts.most_common(1)[0][0]
     else:
         dominant_term = assessments[0]['term']
-        dominant_year = ''
+        dominant_year = assessments[0].get('year_code', '')
 
-    # Infer class/subject from filename is done by the caller
     return {
-        'headers': headers,
+        'headers': parsed['headers'],
         'assessments': assessments,
         'students': students,
         'student_count': len(students),
         'detected_term': dominant_term,
         'detected_year': dominant_year,
+        'inferred_class': parsed.get('inferred_class', ''),
+        'inferred_subject': parsed.get('inferred_subject', ''),
+        'format': parsed.get('format', ''),
     }
 
 
@@ -449,6 +675,8 @@ SS_SESSION_KEYS = (
     'ss_isms_overrides',
     'ss_metadata',
     'ss_filename',
+    'ss_inferred_class',
+    'ss_inferred_subject',
 )
 
 

@@ -92,22 +92,26 @@ A template file is provided at `templates/Group Generation Template.csv`.
 
 ### Classroom Score Sheet
 
-Google Classroom / Giblib detailed-scores layout:
+Google Classroom Marks export (supported layout):
 
 | Row | Content |
 |---|---|
-| 0 | Headers: `Surname`, `First Name`, `Email Address`, plus assessment columns |
-| 1 | Dates (optional) |
-| 2 | Max points per assessment |
-| 3+ | Student scores |
+| 1 | Subject / class title (e.g. `ICT (WW) - 11H1`) |
+| 2 | Assessment codes from column E; column A may hold `YEAR 11H1-2026/27` |
+| 3 | Max points from column E |
+| 4 | Blank |
+| 5 | Class average |
+| 6+ | Students: A surname, B other names, C email/ID, D average %, E+ scores |
 
-Assessment column headers must follow:
+Assessment codes must follow:
 
 ```
 TERM.WEEK.LESSON.YY/YY - AssessmentType Name
 ```
 
-Example: `1.3.2.24/25 - Homework Q1`
+Example: `1.3.2.26/27 - Homework 1`
+
+A legacy named-header sheet (`Surname`, `First Name`, `Email Address` on row 1) is still accepted.
 
 ---
 
