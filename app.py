@@ -569,12 +569,28 @@ def score_sheet_peace_plan():
                 'error',
             )
         elif not plan['writable']:
-            flash('No writable mappings against this PEACE sheet.', 'error')
+            if not plan.get('matched_students'):
+                flash(
+                    'No Classroom students matched the PEACE roster. '
+                    'PEACE Student IDs (e.g. 12207-074) must match the Classroom email '
+                    'local-part, or surname + first name must match.',
+                    'error',
+                )
+            elif not plan.get('column_plans'):
+                flash(
+                    'Students matched, but no mapped assessments could be assigned to PEACE columns.',
+                    'error',
+                )
+            else:
+                flash('No writable mappings against this PEACE sheet.', 'error')
         else:
+            extra = ''
+            if plan.get('warnings'):
+                extra = ' Note: ' + plan['warnings'][0]
             flash(
                 f"Preview ready: {plan['matched_students']} students matched, "
                 f"{len(plan['column_plans'])} assessment column(s) planned. "
-                'Review the diff, then apply.',
+                f'Review the diff, then apply.{extra}',
                 'success',
             )
     except Exception as e:

@@ -274,12 +274,27 @@ def read_peace_roster(sheet, cached_sheet=None) -> dict:
     }
 
 
+def _norm_name(value: str) -> str:
+    return re.sub(r'[^a-z0-9]+', '', (value or '').casefold())
+
+
+def _name_key(surname: str, first: str) -> str:
+    # First token of first/other names is enough for PEACE "Michael" vs Classroom "Michael Kwame"
+    first_token = (first or '').strip().split()[0] if (first or '').strip() else ''
+    return f'{_norm_name(surname)}|{_norm_name(first_token)}'
+
+
 def _match_students(students: list[dict], roster: dict) -> tuple[list, list]:
-    """Match Classroom students to PEACE rows by Student ID (email local-part)."""
-    # Index roster by casefold and hyphen-stripped forms
+    """Match Classroom students → PEACE rows by Student ID, then surname+first name."""
     by_exact = {sid: entry for sid, entry in roster.items()}
     by_fold = {sid.casefold(): entry for sid, entry in roster.items()}
     by_compact = {re.sub(r'[\s-]+', '', sid).casefold(): entry for sid, entry in roster.items()}
+
+    by_name: dict[str, list] = {}
+    for entry in roster.values():
+        key = _name_key(entry.get('surname', ''), entry.get('other_names', ''))
+        if key != '|':
+            by_name.setdefault(key, []).append(entry)
 
     matches = []
     unmatched = []
@@ -288,25 +303,48 @@ def _match_students(students: list[dict], roster: dict) -> tuple[list, list]:
     for st in students:
         email = str(st.get('Email Address', '')).strip()
         sid = _student_id_from_email(email)
-        name = f"{st.get('Surname', '')} {st.get('First Name', '')}".strip()
-        if not sid:
-            unmatched.append({'name': name, 'reason': 'no ID'})
-            continue
-        entry = (
-            by_exact.get(sid)
-            or by_fold.get(sid.casefold())
-            or by_compact.get(re.sub(r'[\s-]+', '', sid).casefold())
-        )
+        surname = str(st.get('Surname', '')).strip()
+        first = str(st.get('First Name', '')).strip()
+        name = f'{surname} {first}'.strip()
+
+        entry = None
+        how = 'id'
+        if sid:
+            entry = (
+                by_exact.get(sid)
+                or by_fold.get(sid.casefold())
+                or by_compact.get(re.sub(r'[\s-]+', '', sid).casefold())
+            )
         if entry is None:
-            unmatched.append({'name': name, 'id': sid, 'reason': 'not in active PEACE roster'})
+            key = _name_key(surname, first)
+            candidates = by_name.get(key) or []
+            # Prefer unused rows if duplicate names
+            candidates = [c for c in candidates if c['row'] not in used_rows]
+            if len(candidates) == 1:
+                entry = candidates[0]
+                how = 'name'
+            elif len(candidates) > 1:
+                unmatched.append({
+                    'name': name, 'id': sid or None,
+                    'reason': f'ambiguous name match ({len(candidates)} PEACE rows)',
+                })
+                continue
+
+        if entry is None:
+            unmatched.append({
+                'name': name,
+                'id': sid or None,
+                'reason': 'not in active PEACE roster (ID/email local-part and name)',
+            })
             continue
         if entry['row'] in used_rows:
-            unmatched.append({'id': sid, 'reason': 'ambiguous duplicate match'})
+            unmatched.append({'id': sid or entry['student_id'], 'reason': 'ambiguous duplicate match'})
             continue
         used_rows.add(entry['row'])
         matches.append({
             'student_id': entry['student_id'],
             'classroom_id': sid,
+            'match_how': how,
             'row': entry['row'],
             'classroom': st,
             'peace': entry,
@@ -457,6 +495,30 @@ def build_write_plan(
             'No active assigned students could be read from the PEACE sheet. '
             'Use a Microsoft Excel export that includes calculated values '
             '(File → Download → Microsoft Excel).'
+        )
+
+    name_matched = sum(1 for m in matches if m.get('match_how') == 'name')
+    if name_matched:
+        warnings.append(
+            f'{name_matched} student(s) matched by surname + first name because '
+            'Classroom email local-part did not equal PEACE Student ID.'
+        )
+    if roster and matches and not column_plans and not errors:
+        errors.append(
+            'No mapped assessments could be assigned to PEACE columns. '
+            'Check that PEACE slots are mapped and weeks/points are valid.'
+        )
+    if roster and not matches and not errors:
+        samples = []
+        for u in unmatched_classroom[:3]:
+            samples.append(u.get('id') or u.get('name') or '?')
+        sample_txt = ', '.join(samples) if samples else 'none'
+        errors.append(
+            f'No Classroom students matched the PEACE roster '
+            f'(0 of {len(roster)} active). '
+            f'PEACE IDs look like 12207-074; Classroom email local-part must match '
+            f'that ID, or surname + first name must match. '
+            f'Unmatched examples: {sample_txt}.'
         )
 
     return {

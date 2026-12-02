@@ -253,6 +253,59 @@ class PeaceOfficialTests(unittest.TestCase):
         self.assertEqual(po._unwrap_cell('=IFERROR(__xludf.DUMMYFUNCTION("""COMPUTED_VALUE"""),"12207-074")'), '12207-074')
         self.assertEqual(po._unwrap_cell(True), True)
 
+    def test_name_fallback_match_when_email_not_peace_id(self):
+        """Classroom emails often are not PEACE IDs — match surname + first name."""
+        if not SAMPLE_PEACE.exists():
+            # Use synthetic sheet
+            raw = _make_official_workbook(students=[
+                {'student_id': '12207-074', 'surname': 'ADDAE-MENSAH', 'other': 'Michael'},
+            ])
+        else:
+            raw = SAMPLE_PEACE.read_bytes()
+        # Prefer the newly uploaded sample if present
+        newer = Path(
+            '/home/ubuntu/.cursor/projects/agent-repos-GCIHS-Results-Automation-Staff/uploads/'
+            '11H1_PEACE_SHEET_Information_and_Communications_Technology__2026_27_Term_1__22cb.xlsx'
+        )
+        if newer.exists():
+            raw = newer.read_bytes()
+
+        _, sheet, cached, _ = po.load_peace_pair(raw)
+        info = po.read_peace_roster(sheet, cached)
+        students = [{
+            'Surname': 'ADDAE-MENSAH',
+            'First Name': 'Michael',
+            'Email Address': 'michael.addae@school.edu',  # not the PEACE ID
+            'HW1': '2',
+        }]
+        assessments = [{'id': 'a1', 'display': 'HW', 'week': 3, 'points': 10, 'input_col': 'HW1'}]
+        plan = po.build_write_plan(
+            info, students, assessments, {'homework_1': 'a1'},
+            ss.SLOT_KEY_TO_SECTION, {},
+        )
+        self.assertTrue(plan['writable'], plan['errors'])
+        self.assertEqual(plan['matched_students'], 1)
+        self.assertTrue(any('surname + first name' in w for w in plan['warnings']))
+
+    def test_no_match_gives_clear_error_not_generic_writable(self):
+        raw = _make_official_workbook(students=[
+            {'student_id': '12207-074', 'surname': 'ADDAE-MENSAH', 'other': 'Michael'},
+        ])
+        _, sheet, cached, _ = po.load_peace_pair(raw)
+        info = po.read_peace_roster(sheet, cached)
+        students = [{
+            'Surname': 'Smith', 'First Name': 'Ann',
+            'Email Address': 'ann.smith@school.edu', 'HW1': '8',
+        }]
+        assessments = [{'id': 'a1', 'display': 'HW', 'week': 3, 'points': 10, 'input_col': 'HW1'}]
+        plan = po.build_write_plan(
+            info, students, assessments, {'homework_1': 'a1'},
+            ss.SLOT_KEY_TO_SECTION, {},
+        )
+        self.assertFalse(plan['writable'])
+        self.assertTrue(plan['errors'])
+        self.assertIn('No Classroom students matched', plan['errors'][0])
+
     def test_peace_links_sheet_id(self):
         import peace_links
         sid = peace_links.sheet_id(
