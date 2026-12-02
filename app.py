@@ -572,8 +572,9 @@ def score_sheet_peace_plan():
             if not plan.get('matched_students'):
                 flash(
                     'No Classroom students matched the PEACE roster. '
-                    'PEACE Student IDs (e.g. 12207-074) must match the Classroom email '
-                    'local-part, or surname + first name must match.',
+                    'IDs are taken from Classroom column C '
+                    '(e.g. 12207-074@gcihs.edu.gh → 12207-074) and must match PEACE Student ID, '
+                    'or surname + first name must match.',
                     'error',
                 )
             elif not plan.get('column_plans'):

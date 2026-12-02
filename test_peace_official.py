@@ -306,6 +306,33 @@ class PeaceOfficialTests(unittest.TestCase):
         self.assertTrue(plan['errors'])
         self.assertIn('No Classroom students matched', plan['errors'][0])
 
+    def test_extract_student_id_from_classroom_column_c(self):
+        self.assertEqual(ss.extract_student_id('12207-074@gcihs.edu.gh'), '12207-074')
+        self.assertEqual(ss.extract_student_id('12510-001@gcihs.edu.gh'), '12510-001')
+        # Domain glued without @ (as staff sometimes see / export)
+        self.assertEqual(ss.extract_student_id('12207-074gcihs.edu.gh'), '12207-074')
+        self.assertEqual(ss.extract_student_id('12207-074'), '12207-074')
+        # Still matches PEACE via _student_id_from_email wrapper
+        self.assertEqual(po._student_id_from_email('12510-015@gcihs.edu.gh'), '12510-015')
+
+    def test_real_classroom_csv_ids_match_peace_roster(self):
+        csv_path = Path(
+            '/home/ubuntu/.cursor/projects/agent-repos-GCIHS-Results-Automation-Staff/uploads/'
+            'Marks_ICT___WW__-_11H1_YEAR_11H1-2026-27_30-11-2026_-_Sheet0_7290.csv'
+        )
+        peace_path = Path(
+            '/home/ubuntu/.cursor/projects/agent-repos-GCIHS-Results-Automation-Staff/uploads/'
+            '11H1_PEACE_SHEET_Information_and_Communications_Technology__2026_27_Term_1__22cb.xlsx'
+        )
+        if not csv_path.exists() or not peace_path.exists():
+            self.skipTest('real Classroom/PEACE samples not available')
+        parsed = ss.parse_classroom_csv(csv_path.read_bytes())
+        _, sheet, cached, _ = po.load_peace_pair(peace_path.read_bytes())
+        info = po.read_peace_roster(sheet, cached)
+        classroom_ids = {ss.extract_student_id(st['Email Address']) for st in parsed['students']}
+        self.assertEqual(classroom_ids, set(info['roster']))
+        self.assertEqual(len(classroom_ids), 28)
+
     def test_peace_links_sheet_id(self):
         import peace_links
         sid = peace_links.sheet_id(

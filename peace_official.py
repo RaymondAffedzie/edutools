@@ -81,8 +81,16 @@ def _week_number(value):
 
 
 def _student_id_from_email(email: str) -> str:
-    email = (email or '').strip()
-    return email.split('@')[0] if '@' in email else email
+    """Classroom column C → PEACE Student ID (e.g. 12207-074@gcihs.edu.gh)."""
+    try:
+        from score_sheet import extract_student_id
+        return extract_student_id(email)
+    except Exception:
+        # Lightweight fallback if score_sheet is unavailable
+        email = (email or '').strip()
+        local = email.split('@')[0] if '@' in email else email
+        m = re.search(r'(\d{4,}-\d{2,})', email) or re.search(r'(\d{4,}-\d{2,})', local)
+        return m.group(1) if m else local
 
 
 def _normalize_id(value) -> str:
@@ -516,8 +524,8 @@ def build_write_plan(
         errors.append(
             f'No Classroom students matched the PEACE roster '
             f'(0 of {len(roster)} active). '
-            f'PEACE IDs look like 12207-074; Classroom email local-part must match '
-            f'that ID, or surname + first name must match. '
+            f'PEACE IDs look like 12207-074; they are taken from Classroom column C '
+            f'(e.g. 12207-074@gcihs.edu.gh). Surname + first name is used as fallback. '
             f'Unmatched examples: {sample_txt}.'
         )
 

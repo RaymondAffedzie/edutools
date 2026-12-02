@@ -34,6 +34,41 @@ META_COLS = {
 REQUIRED_STUDENT_COLS = ['Surname', 'First Name', 'Email Address']
 # Google Classroom Marks export: scores begin at column E (0-based index 4)
 GC_SCORE_START_COL = 4
+# Classroom column C holds school email / admission ID (matches PEACE Student ID)
+STUDENT_ID_RE = re.compile(r'(\d{4,}-\d{2,})')
+SCHOOL_EMAIL_DOMAINS = (
+    'gcihs.edu.gh',
+    'gcihs.edu',
+)
+
+
+def extract_student_id(value: str) -> str:
+    """Extract PEACE/ISMS Student ID from Classroom column C (email / ID cell).
+
+    Examples:
+      ``12207-074@gcihs.edu.gh`` → ``12207-074``
+      ``12207-074gcihs.edu.gh``  → ``12207-074``  (domain glued, no @)
+      ``12207-074``              → ``12207-074``
+    """
+    text = (value or '').strip()
+    if not text:
+        return ''
+    local = text.split('@', 1)[0].strip() if '@' in text else text
+    low = local.casefold()
+    for domain in SCHOOL_EMAIL_DOMAINS:
+        d = domain.casefold()
+        if low.endswith(d):
+            local = local[: len(local) - len(domain)].rstrip('.@')
+            break
+        # Also strip a leading dot before domain if present after cut
+    local = local.strip()
+    if STUDENT_ID_RE.fullmatch(local):
+        return local
+    # Prefer an admission-number pattern anywhere in the cell
+    m = STUDENT_ID_RE.search(text) or STUDENT_ID_RE.search(local)
+    if m:
+        return m.group(1)
+    return local
 
 # PEACE section → ISMS type
 SECTION_TO_ISMS = {
@@ -499,7 +534,7 @@ def build_peace_rows(students, assessments, mapping_dict, meta) -> list[list]:
         row = empty()
         row[0] = str(s_idx + 1)
         email = str(student.get('Email Address', ''))
-        row[1] = email.split('@')[0] if '@' in email else email
+        row[1] = extract_student_id(email)
         row[2] = str(student.get('Surname', ''))
         row[3] = str(student.get('First Name', ''))
 
@@ -608,7 +643,7 @@ def generate_isms_weekly(
         output_rows = []
         for student in students:
             email = str(student.get('Email Address', '')).strip()
-            admission_no = email.split('@')[0] if '@' in email else email
+            admission_no = extract_student_id(email)
             surname = str(student.get('Surname', '')).strip()
             firstname = str(student.get('First Name', '')).strip()
             student_name = (
