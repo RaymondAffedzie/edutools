@@ -347,6 +347,34 @@ def score_sheet_download_peace():
     )
 
 
+@app.route('/score-sheet/download/peace-official', methods=['POST'])
+def score_sheet_download_peace_official():
+    """Phase 2: Module-B-readable official PEACE xlsx from Classroom mapping alone."""
+    try:
+        if not session.get('ss_mapping') or not session.get('ss_students'):
+            raise ValueError('Session expired. Please upload again.')
+        meta = session.get('ss_metadata', {})
+        mapping_dict = session.get('ss_mapping', {})
+        assessments = session.get('ss_assessments', [])
+        students = session.get('ss_students', [])
+        out, _plan = peace_official.build_official_workbook_bytes(
+            students, assessments, mapping_dict, ss.SLOT_KEY_TO_SECTION, meta,
+        )
+        filename = (
+            f"{meta.get('class_name', 'CLASS')} PEACE official "
+            f"{meta.get('academic_year', '')} {meta.get('term', '')}.xlsx"
+        ).strip()
+        return send_file(
+            io.BytesIO(out),
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            as_attachment=True,
+            download_name=filename,
+        )
+    except Exception as e:
+        flash(str(e), 'error')
+        return redirect(url_for('score_sheet_export'))
+
+
 @app.route('/score-sheet/download/isms', methods=['POST'])
 def score_sheet_download_isms():
     if not session.get('ss_mapping') or not session.get('ss_students'):
@@ -601,7 +629,7 @@ def score_sheet_peace_plan():
 
 @app.route('/score-sheet/peace-apply', methods=['POST'])
 def score_sheet_peace_apply():
-    """Apply the planned writes and download the populated official PEACE xlsx."""
+    """Apply planned writes: download populated xlsx, or type assessment cells online."""
     try:
         _require_score_session()
         plan = session.get('ss_peace_plan')
@@ -615,14 +643,25 @@ def score_sheet_peace_apply():
         if confirm != 'POPULATE PEACE':
             raise ValueError('Type POPULATE PEACE to confirm writing scores into the sheet workbook.')
 
-        xlsx_bytes = _peace_blob_store[blob_key]
-        workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes, data_only=False)
-        out = peace_official.apply_write_plan(workbook, sheet, plan)
+        mode = (request.form.get('apply_mode') or 'download').strip().lower()
         meta = session.get('ss_metadata', {})
         filename = (
             f"{meta.get('class_name', 'CLASS')} PEACE populated "
             f"{meta.get('academic_year', '')} {meta.get('term', '')}.xlsx"
         ).strip()
+
+        if mode == 'online':
+            sid = request.form.get('sheet_id') or session.get('ss_peace_sid')
+            if not sid or sid not in peace_links.load_links():
+                raise ValueError('Select a saved PEACE Sheet before pushing online.')
+            # Cell-level writes only (week / denom / scores) — no Import/Replace ownership needed
+            result = peace_fetch.push_peace_plan_cells(sid, plan)
+            flash(result.get('message') or 'Assessment cells written to PEACE.', 'success')
+            return redirect(url_for('score_sheet_export'))
+
+        xlsx_bytes = _peace_blob_store[blob_key]
+        workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes, data_only=False)
+        out = peace_official.apply_write_plan(workbook, sheet, plan)
         return send_file(
             io.BytesIO(out),
             mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

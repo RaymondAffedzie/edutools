@@ -304,3 +304,186 @@ def fetch_peace_xlsx(sid: str) -> bytes:
             result['pw'].stop()
         except Exception:
             pass
+
+
+def _activate_scoresheet_tab(page, sheet_title: str | None) -> None:
+    """Best-effort click on the PEACE scoresheet bottom tab."""
+    if not sheet_title:
+        return
+    try:
+        tab = page.get_by_role('button', name=sheet_title)
+        if tab.count():
+            tab.first.click(timeout=3000)
+            page.wait_for_timeout(500)
+            return
+    except Exception:
+        pass
+    try:
+        # Bottom sheet bar often exposes the title as plain text
+        loc = page.get_by_text(sheet_title, exact=True)
+        if loc.count():
+            loc.last.click(timeout=3000)
+            page.wait_for_timeout(500)
+    except Exception:
+        pass
+
+
+def _goto_a1(page, a1: str) -> None:
+    """Select a Google Sheets cell via the name box (A1 notation)."""
+    name_box = page.locator('#t-name-box')
+    if not name_box.count():
+        # Fallback: formula-bar adjacent name box variants
+        name_box = page.locator('input#t-name-box, div#t-name-box')
+    if not name_box.count():
+        raise RuntimeError(
+            'Could not find the Google Sheets name box. '
+            'Click inside the grid once in the debugging browser, then try again.'
+        )
+    box = name_box.first
+    box.click(timeout=5000)
+    # Select-all then replace (works for input and contenteditable-like boxes)
+    modifier = 'Meta' if platform.system().lower() == 'darwin' else 'Control'
+    page.keyboard.press(f'{modifier}+a')
+    page.keyboard.type(a1, delay=15)
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(80)
+
+
+def _type_cell_value(page, value) -> None:
+    """Overwrite the active Google Sheets cell with value."""
+    text = '' if value is None else str(value)
+    # Start typing to replace selection; Escape first clears edit mode if stuck
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(40)
+    page.keyboard.type(text, delay=20)
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(60)
+
+
+def push_peace_plan_cells(sid: str, plan: dict) -> dict:
+    """Write planned week tags, denominators, and scores into the live PEACE sheet.
+
+    For staff who can edit assessment cells but do not own the workbook (Import/Replace
+    is unavailable). Types only the cells from the populate plan via the debugging browser.
+    """
+    try:
+        from playwright.sync_api import Error, TimeoutError as PWTimeout
+    except ImportError as exc:
+        raise RuntimeError(
+            'Playwright is not installed. Download the populated xlsx and enter scores manually, '
+            'or run: pip install playwright && playwright install chromium.'
+        ) from exc
+
+    from peace_official import iter_plan_cell_writes
+
+    registered = load_links().get(sid)
+    if registered is None:
+        raise ValueError('Register a PEACE Sheet first.')
+    if not plan or not plan.get('writable'):
+        raise ValueError('Build a writable PEACE populate preview first.')
+
+    writes = iter_plan_cell_writes(plan)
+    if not writes:
+        return {
+            'pushed': True,
+            'written': 0,
+            'message': 'Nothing to write — planned cells already match the sheet.',
+        }
+
+    url = link_for(sid)
+    ensure_debug_browser(open_url=url)
+    sheet_title = (plan.get('meta') or {}).get('sheet_title')
+
+    pw = None
+    try:
+        from playwright.sync_api import sync_playwright
+        pw = sync_playwright().start()
+        if not cdp_available():
+            raise RuntimeError('Debugging browser is not reachable. Click Open in browser first.')
+        browser = pw.chromium.connect_over_cdp(CDP_URL, timeout=20000)
+        if not browser.contexts:
+            raise RuntimeError('No browser session found on the debugging port.')
+        context = browser.contexts[0]
+        page = _focus_sheet_page(context, sid, url)
+
+        host = urlsplit(page.url).hostname or ''
+        path = urlsplit(page.url).path or ''
+        if host != 'docs.google.com' or not path.startswith(f'/spreadsheets/d/{sid}/'):
+            try:
+                page.bring_to_front()
+            except Exception:
+                pass
+            raise RuntimeError(
+                'Sign into Google in the debugging browser and open the PEACE Sheet, '
+                'then try Apply & push online again.'
+            )
+
+        _activate_scoresheet_tab(page, sheet_title)
+        # Focus the grid so name-box navigation works
+        try:
+            page.locator('#t-name-box').click(timeout=5000)
+            page.keyboard.press('Escape')
+        except Exception:
+            page.mouse.click(400, 300)
+
+        written = 0
+        failures = []
+        for item in writes:
+            a1 = item['a1']
+            try:
+                _goto_a1(page, a1)
+                _type_cell_value(page, item['value'])
+                written += 1
+            except (Error, PWTimeout, RuntimeError) as exc:
+                failures.append(f'{a1}: {exc}')
+                # Try to recover focus for the next cell
+                try:
+                    page.keyboard.press('Escape')
+                except Exception:
+                    pass
+                if len(failures) >= 5:
+                    break
+
+        if failures and written == 0:
+            raise RuntimeError(
+                'Could not write any assessment cells in the live PEACE sheet. '
+                'Confirm you can edit score cells in the debugging browser, '
+                'or use Apply & download and enter scores manually. '
+                f'First errors: {"; ".join(failures[:3])}'
+            )
+        if failures:
+            return {
+                'pushed': True,
+                'written': written,
+                'failed': len(failures),
+                'message': (
+                    f'Wrote {written} cell(s) into the live PEACE sheet; '
+                    f'{len(failures)} failed (often protected cells). '
+                    f'Check {failures[0]}. Review the sheet, then continue in Module B.'
+                ),
+            }
+        return {
+            'pushed': True,
+            'written': written,
+            'message': (
+                f'Wrote {written} assessment cell(s) (week tags / denominators / scores) '
+                'into the live PEACE sheet. Confirm values in the debugging browser, '
+                'then continue in Module B.'
+            ),
+        }
+    finally:
+        if pw is not None:
+            try:
+                pw.stop()
+            except Exception:
+                pass
+
+
+# Back-compat alias — Import/Replace path removed for non-owner editors
+def push_peace_xlsx(sid: str, xlsx_bytes: bytes = b'', filename: str = '', plan: dict | None = None) -> dict:
+    if plan is None:
+        raise RuntimeError(
+            'Live push now types assessment cells only (you do not need sheet ownership). '
+            'Rebuild the populate preview, then use Apply & push online.'
+        )
+    return push_peace_plan_cells(sid, plan)

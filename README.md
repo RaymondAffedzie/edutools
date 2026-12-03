@@ -26,10 +26,11 @@ After one Classroom CSV upload, a single mapping session keeps PEACE slots and o
 - **PEACE:** assign each assessment to a component slot (Homework 1–10, Classwork, Class Test, Project, progressive MCQ/Essay/Mixed/Oral).
 - **ISMS conflicts (optional):** when multiple assessments share the same week and type, resolve with **Sum** or **Reassign** for offline weekly CSV export only — PEACE slots are unchanged.
 
-Export step offers two PEACE outcomes:
+Export step offers:
 
-1. **Download generated PEACE** — simplified CSV (plus optional ISMS weekly ZIP artifacts).  
-2. **Automate into existing PEACE** — register the official sheet link, upload or CDP-fetch Excel, preview student-ID-matched cell writes (official HW/CW/CT/PW/progressive columns with WeekN + denominator), confirm, download populated `.xlsx` for Import/Replace. Never submits to ISMS.
+1. **Download PEACE CSV** — simplified layout (plus optional ISMS weekly ZIP artifacts).  
+2. **Download official PEACE XLSX** — Module-B-readable full scoresheet (no Google required).  
+3. **Automate into existing PEACE** — register the sheet link, upload or CDP-fetch Excel, preview matched cell writes, confirm `POPULATE PEACE`, then **download** and/or **push online** (types week/denom/score cells only; works with score-area edit access). Never submits to ISMS.
 
 ---
 
