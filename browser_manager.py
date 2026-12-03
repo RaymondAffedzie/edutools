@@ -582,6 +582,31 @@ def _tab_open_failed(error: Exception) -> RuntimeError:
     )
 
 
+def list_debug_targets() -> list[dict]:
+    """Return Chrome/Edge CDP target descriptors from /json/list."""
+    try:
+        request = urllib.request.Request(f"{CDP_URL}/json/list")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        if isinstance(payload, list):
+            return [item for item in payload if isinstance(item, dict)]
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError):
+        pass
+    return []
+
+
+def activate_debug_target(target_id: str) -> None:
+    if not target_id:
+        return
+    try:
+        urllib.request.urlopen(
+            f"{CDP_URL}/json/activate/{target_id}",
+            timeout=5,
+        ).close()
+    except (OSError, urllib.error.URLError, TimeoutError):
+        pass
+
+
 def open_debug_tab(url: str) -> str:
     """Open a URL as a tab in the debugging browser window already running."""
     endpoint = f"{CDP_URL}/json/new?{quote(url, safe='')}"
@@ -599,14 +624,7 @@ def open_debug_tab(url: str) -> str:
     except _TAB_REQUEST_ERRORS as error:
         raise _tab_open_failed(error) from error
     target_id = payload.get("id")
-    if target_id:
-        try:
-            urllib.request.urlopen(
-                f"{CDP_URL}/json/activate/{target_id}",
-                timeout=5,
-            ).close()
-        except (OSError, urllib.error.URLError, TimeoutError):
-            pass
+    activate_debug_target(target_id)
     return str(payload.get("url") or url)
 
 
