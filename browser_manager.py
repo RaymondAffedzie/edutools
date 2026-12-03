@@ -687,7 +687,13 @@ def get_school_page():
         if _context is None:
             _context = _connect_cdp()
         pages = _context.pages
-        return pages[0] if pages else _context.new_page()
+        if pages:
+            return pages[0]
+        # Prefer CDP HTTP tab creation over Playwright new_page() on an attached
+        # Chromium session (new_page often fails with "_page" undefined).
+        open_debug_tab("about:blank")
+        pages = _context.pages
+        return pages[0] if pages else None
     except Exception:
         return None
 
