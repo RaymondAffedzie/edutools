@@ -13,10 +13,8 @@ from playwright.sync_api import Error, TimeoutError, sync_playwright
 import peace_connector
 import peace_registry
 from browser_manager import (
-    activate_debug_target,
     browser_connection_status,
     connect_over_cdp,
-    list_debug_targets,
     open_debug_tab,
 )
 
@@ -53,13 +51,6 @@ def _is_google_sign_in(page_url: str) -> bool:
     except Exception:
         return False
     return host in {'accounts.google.com', 'account.google.com'}
-
-
-def _is_isms_url(page_url: str) -> bool:
-    try:
-        return (urlsplit(page_url).hostname or '').lower() == 'isms.gcihs.edu.gh'
-    except Exception:
-        return False
 
 
 def sheet_id(url):
@@ -145,36 +136,6 @@ def remove(sid):
     save_links(data)
 
 
-def _cdp_targets_for_sheet(sid: str) -> list[dict]:
-    return [
-        target
-        for target in list_debug_targets()
-        if target.get('type') == 'page'
-        and _sheet_id_in_url(target.get('url') or '', sid)
-    ]
-
-
-def _cdp_sign_in_targets() -> list[dict]:
-    return [
-        target
-        for target in list_debug_targets()
-        if target.get('type') == 'page'
-        and _is_google_sign_in(target.get('url') or '')
-    ]
-
-
-def _wait_for_cdp_sheet_or_signin(sid: str, timeout: float = 20.0) -> str:
-    """Wait until Chrome lists the sheet tab (or a Google sign-in tab)."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if _cdp_targets_for_sheet(sid):
-            return 'sheet'
-        if _cdp_sign_in_targets():
-            return 'signin'
-        time.sleep(0.25)
-    return 'missing'
-
-
 def _find_sheet_page(browser, sid: str):
     for context in browser.contexts:
         for tab in context.pages:
@@ -183,73 +144,108 @@ def _find_sheet_page(browser, sid: str):
     return None
 
 
-def _find_navigable_page(browser):
-    """Pick a tab we can navigate to PEACE without wiping the ISMS session tab."""
-    blanks = []
-    others = []
-    for context in browser.contexts:
-        for tab in context.pages:
-            url = tab.url or ''
-            if _is_isms_url(url):
-                continue
-            if url in ('', 'about:blank', 'chrome://newtab/') or url.startswith('chrome://new-tab'):
-                blanks.append(tab)
-            else:
-                others.append(tab)
-    if blanks:
-        return blanks[0]
-    if others:
-        return others[0]
+def _browser_page_summary(browser) -> str:
+    parts = []
+    for index, context in enumerate(browser.contexts):
+        urls = [tab.url or '' for tab in context.pages]
+        parts.append(f'context[{index}]={len(urls)} tab(s)')
+        for url in urls[:4]:
+            parts.append(f'  - {url[:120]}')
+    return '; '.join(parts) if parts else 'no Playwright contexts/pages'
+
+
+def _wait_for_new_page(browser, before_ids: set[int], timeout: float = 12.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for context in browser.contexts:
+            for tab in context.pages:
+                if id(tab) not in before_ids:
+                    return tab
+        time.sleep(0.2)
     return None
 
 
-def _attach_sheet_page(playwright, sid: str, url: str):
-    """Connect over CDP and obtain a Playwright page for this PEACE sheet.
+def _ensure_default_context(browser):
+    """Return a BrowserContext Playwright can open pages in."""
+    if browser.contexts:
+        return browser.contexts[0]
+    # Rare: debugging browser has Chrome targets but no Playwright context yet.
+    session = browser.new_browser_cdp_session()
+    session.send('Target.createTarget', {'url': 'about:blank'})
+    for _ in range(40):
+        if browser.contexts and browser.contexts[0].pages:
+            return browser.contexts[0]
+        time.sleep(0.25)
+    raise RuntimeError(
+        'Playwright connected to the debugging browser but could not obtain a browser '
+        'context. Close extra about:blank tabs, keep the Step 01 window window open, '
+        'then click Fetch and analyze again.'
+    )
 
-    Tabs opened through Chrome's /json/new endpoint often do not appear on an
-    already-attached Playwright BrowserContext. We therefore:
-    1) ensure the tab exists in /json/list,
-    2) connect (or reconnect) over CDP,
-    3) search every context for the sheet URL,
-    4) if needed, navigate a non-ISMS tab to the sheet.
+
+def _open_peace_page_with_playwright(browser, sid: str, url: str):
+    """Open PEACE in a Playwright-owned tab (same window; ISMS tab stays put).
+
+    Chrome tabs created with /json/new are visible in the window but often never
+    appear in Playwright's context.pages — that caused the about:blank loop.
+    Creating the tab through Playwright (or CDP Target.createTarget while
+    attached) keeps the page controllable for File → Download.
     """
-    browser = connect_over_cdp(playwright, timeout=20000)
-    page = _find_sheet_page(browser, sid)
-    if page is not None:
-        return browser, page
+    context = _ensure_default_context(browser)
+    before_ids = {id(tab) for ctx in browser.contexts for tab in ctx.pages}
+    new_page_error = None
 
-    # Reconnect so Playwright rediscovers targets created via /json/new.
+    # 1) Preferred: BrowserContext.new_page() on the existing default context.
     try:
-        browser.close()
-    except Exception:
-        pass
-    browser = connect_over_cdp(playwright, timeout=20000)
-    page = _find_sheet_page(browser, sid)
-    if page is not None:
-        return browser, page
+        page = context.new_page()
+        page.goto(url, wait_until='domcontentloaded', timeout=60000)
+        return page
+    except Exception as exc:
+        new_page_error = exc
 
-    # Automation fallback: open a blank tab, reconnect, navigate it to PEACE.
-    open_debug_tab('about:blank')
-    time.sleep(0.4)
+    # 2) Fallback: CDP Target.createTarget while Playwright is attached.
     try:
-        browser.close()
-    except Exception:
-        pass
-    browser = connect_over_cdp(playwright, timeout=20000)
-    page = _find_navigable_page(browser)
-    if page is None:
+        session = browser.new_browser_cdp_session()
+        session.send('Target.createTarget', {'url': url})
+    except Exception as exc:
+        detail = _browser_page_summary(browser)
         raise RuntimeError(
-            'Playwright attached to the debugging browser but found no usable tab. '
-            'Keep the Step 01 debugging window open (with ISMS signed in), then click '
-            'Fetch and analyze again.'
-        )
-    page.goto(url, wait_until='domcontentloaded', timeout=60000)
+            'Could not open a PEACE tab through Playwright. '
+            f'Keep the Step 01 debugging window open and retry Fetch. ({detail})'
+        ) from (new_page_error or exc)
+
+    page = _wait_for_new_page(browser, before_ids, timeout=15.0)
+    if page is None:
+        # Target may have attached into an existing page list without a new id race;
+        # re-scan by sheet URL.
+        page = _find_sheet_page(browser, sid)
+    if page is None:
+        detail = _browser_page_summary(browser)
+        raise RuntimeError(
+            'Opened a PEACE target in the debugging browser, but Playwright did not '
+            f'receive a controllable page. Retry Fetch once. ({detail})'
+        ) from new_page_error
+
     if not _sheet_id_in_url(page.url, sid):
-        if _is_google_sign_in(page.url):
-            raise RuntimeError(
-                'Google sign-in is required in the debugging browser. Finish signing in '
-                'on that PEACE tab, confirm the sheet loads, then click Fetch and analyze again.'
-            )
+        page.goto(url, wait_until='domcontentloaded', timeout=60000)
+    return page
+
+
+def _attach_sheet_page(playwright, sid: str, url: str):
+    """Connect over CDP and return a Playwright page on the PEACE sheet."""
+    browser = connect_over_cdp(playwright, timeout=20000)
+    page = _find_sheet_page(browser, sid)
+    if page is not None:
+        return browser, page
+
+    page = _open_peace_page_with_playwright(browser, sid, url)
+    if _is_google_sign_in(page.url):
+        raise RuntimeError(
+            'Google sign-in is required in the debugging browser. Finish signing in '
+            'on the PEACE tab Playwright just opened, confirm the sheet loads, then '
+            'click Fetch and analyze again.'
+        )
+    if not _sheet_id_in_url(page.url, sid):
         raise RuntimeError(
             'Could not open the PEACE Sheet URL in the debugging browser. '
             'Confirm the saved link still opens in Google Sheets, then retry Fetch.'
@@ -277,21 +273,9 @@ def fetch(sid):
 
     url = link_for(sid)
 
-    # Ensure Chrome itself has a PEACE (or sign-in) target before Playwright attaches.
-    existing = _cdp_targets_for_sheet(sid)
-    if existing:
-        activate_debug_target(existing[0].get('id') or '')
-    else:
-        open_debug_tab(url)
-        state = _wait_for_cdp_sheet_or_signin(sid, timeout=20.0)
-        if state == 'signin':
-            raise RuntimeError(
-                'Google sign-in is required in the debugging browser. Finish signing in '
-                'on the PEACE tab, confirm the sheet loads, then click Fetch and analyze again.'
-            )
-        if state == 'missing':
-            # Tab may exist under an unexpected URL; still try Playwright attach/navigate.
-            pass
+    # Do not open tabs via Chrome /json/new here — those tabs show in the window
+    # but Playwright usually cannot control them (that caused the about:blank loop).
+    # Fetch creates a Playwright-owned PEACE tab beside the existing ISMS tab.
 
     with sync_playwright() as playwright:
         _browser, page = _attach_sheet_page(playwright, sid, url)

@@ -1,4 +1,4 @@
-"""Unit tests for Stage B PEACE tab matching / CDP helpers (no live browser)."""
+"""Unit tests for Stage B PEACE tab matching / attach helpers (no live browser)."""
 
 from __future__ import annotations
 
@@ -52,39 +52,60 @@ class PeaceBrowserTabHelpers(unittest.TestCase):
         found = peace_browser._find_sheet_page(browser, sid)
         self.assertIs(found, page)
 
-    def test_find_navigable_page_skips_isms(self):
-        blank = SimpleNamespace(url='about:blank')
-        browser = SimpleNamespace(
-            contexts=[
-                SimpleNamespace(
-                    pages=[
-                        SimpleNamespace(url='https://isms.gcihs.edu.gh/process'),
-                        blank,
-                    ]
-                )
-            ]
-        )
-        self.assertIs(peace_browser._find_navigable_page(browser), blank)
-
-    def test_attach_reconnects_when_first_context_misses_tab(self):
+    def test_open_peace_page_uses_context_new_page(self):
         sid = 'SheetSid888'
         url = peace_browser.link_for(sid)
-        page = SimpleNamespace(url=f'https://docs.google.com/spreadsheets/d/{sid}/edit')
-        browser1 = SimpleNamespace(contexts=[SimpleNamespace(pages=[])], close=mock.Mock())
-        browser2 = SimpleNamespace(
-            contexts=[SimpleNamespace(pages=[page])], close=mock.Mock()
+        created = SimpleNamespace(url='about:blank', goto=mock.Mock())
+
+        def _goto(target, **_kwargs):
+            created.url = target
+
+        created.goto.side_effect = _goto
+        context = SimpleNamespace(
+            pages=[SimpleNamespace(url='https://isms.gcihs.edu.gh/x')],
+            new_page=mock.Mock(return_value=created),
         )
-        playwright = object()
-        with mock.patch.object(
-            peace_browser,
-            'connect_over_cdp',
-            side_effect=[browser1, browser2],
-        ) as connect:
-            browser, found = peace_browser._attach_sheet_page(playwright, sid, url)
-            self.assertIs(browser, browser2)
-            self.assertIs(found, page)
-            self.assertEqual(connect.call_count, 2)
-            browser1.close.assert_called_once()
+        browser = SimpleNamespace(
+            contexts=[context],
+            new_browser_cdp_session=mock.Mock(),
+        )
+        page = peace_browser._open_peace_page_with_playwright(browser, sid, url)
+        self.assertIs(page, created)
+        context.new_page.assert_called_once_with()
+        created.goto.assert_called_once()
+        browser.new_browser_cdp_session.assert_not_called()
+        self.assertTrue(peace_browser._sheet_id_in_url(page.url, sid))
+
+    def test_open_peace_page_falls_back_to_cdp_create_target(self):
+        sid = 'SheetSid777'
+        url = peace_browser.link_for(sid)
+        isms = SimpleNamespace(url='https://isms.gcihs.edu.gh/x')
+        created = SimpleNamespace(
+            url=f'https://docs.google.com/spreadsheets/d/{sid}/edit',
+            goto=mock.Mock(),
+        )
+        context = SimpleNamespace(
+            pages=[isms],
+            new_page=mock.Mock(side_effect=RuntimeError('new_page failed')),
+        )
+        session = SimpleNamespace(send=mock.Mock(return_value={'targetId': 't1'}))
+
+        def _after_create(*_a, **_k):
+            context.pages.append(created)
+            return {'targetId': 't1'}
+
+        session.send.side_effect = _after_create
+        browser = SimpleNamespace(
+            contexts=[context],
+            new_browser_cdp_session=mock.Mock(return_value=session),
+        )
+        with mock.patch.object(peace_browser.time, 'sleep', return_value=None):
+            page = peace_browser._open_peace_page_with_playwright(browser, sid, url)
+        self.assertIs(page, created)
+        session.send.assert_called()
+        args = session.send.call_args[0]
+        self.assertEqual(args[0], 'Target.createTarget')
+        self.assertEqual(args[1].get('url'), url)
 
 
 if __name__ == '__main__':
