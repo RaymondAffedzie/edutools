@@ -124,6 +124,8 @@ class PeaceOfficialTests(unittest.TestCase):
             self.assertEqual(cp['denominator'], 10)
             self.assertEqual(cp['match_mode'], 'empty')
             self.assertTrue(cp['needs_tag'])
+            self.assertTrue(cp['needs_assignment_tag'])
+            self.assertTrue(cp['assignment_tag'])
             self.assertEqual(len(cp['scores']), 2)
 
         wb, sheet = po.load_peace_workbook(raw)
@@ -137,6 +139,12 @@ class PeaceOfficialTests(unittest.TestCase):
         self.assertEqual(len(cw_cols), 1)
         self.assertEqual(hw_cols[0]['denominator'], 10)
         self.assertEqual(cw_cols[0]['denominator'], 10)
+        self.assertEqual(hw_cols[0]['assignment_tag'], 'Homework 1')
+        self.assertEqual(cw_cols[0]['assignment_tag'], 'Classwork 1')
+        self.assertEqual(
+            sheet2.cell(po.ASSIGNMENT_TAG_ROW, hw_cols[0]['col']).value,
+            'Homework 1',
+        )
 
         r1 = info2['roster']['stu001']['row']
         r2 = info2['roster']['stu002']['row']
@@ -355,9 +363,11 @@ class PeaceOfficialTests(unittest.TestCase):
                 'letter': 'K',
                 'week_tag': 3,
                 'denominator': 10,
+                'assignment_tag': '1.3.1.26/27 - Homework 1',
+                'needs_assignment_tag': True,
                 'needs_tag': True,
                 'needs_denom': True,
-                'display': 'HW',
+                'display': '1.3.1.26/27 - Homework 1',
                 'scores': [
                     {'row': 14, 'score': 8, 'previous': None, 'student_id': 'a'},
                     {'row': 15, 'score': 9, 'previous': 9, 'student_id': 'b'},  # skip noop
@@ -366,10 +376,12 @@ class PeaceOfficialTests(unittest.TestCase):
         }
         writes = po.iter_plan_cell_writes(plan)
         a1s = [w['a1'] for w in writes]
-        self.assertEqual(a1s, ['K11', 'K12', 'K14'])
-        self.assertEqual(writes[0]['value'], 3)
-        self.assertEqual(writes[1]['value'], 10)
-        self.assertEqual(writes[2]['value'], 8)
+        self.assertEqual(a1s, ['K10', 'K11', 'K12', 'K14'])
+        self.assertEqual(writes[0]['value'], '1.3.1.26/27 - Homework 1')
+        self.assertEqual(writes[0]['kind'], 'assignment_tag')
+        self.assertEqual(writes[1]['value'], 3)
+        self.assertEqual(writes[2]['value'], 10)
+        self.assertEqual(writes[3]['value'], 8)
 
     def test_meta_mismatch_warnings(self):
         warnings = po._meta_mismatch_warnings(

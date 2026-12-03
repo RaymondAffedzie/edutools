@@ -41,7 +41,8 @@ HEADERS = [
     'Student ID', 'Surname', 'First & Other Names',
 ]
 HEADER_ROW = 13          # 1-based Excel row with type codes (HW/CW/…)
-TAG_ROW = 11             # week tags
+ASSIGNMENT_TAG_ROW = 10  # human-readable Assignment Tag (Classroom title)
+TAG_ROW = 11             # week of entry in ISMS
 DENOM_ROW = 12           # denominators
 STUDENT_START = 14
 FIRST_ASSESS_COL = 11    # column K
@@ -251,6 +252,7 @@ def read_peace_roster(sheet, cached_sheet=None) -> dict:
         kind = _cell_value(sheet, HEADER_ROW, c, cached_sheet)
         if kind not in FIELDS:
             continue
+        assignment_tag = _cell_value(sheet, ASSIGNMENT_TAG_ROW, c, cached_sheet)
         tag = _cell_value(sheet, TAG_ROW, c, cached_sheet)
         denom = _cell_value(sheet, DENOM_ROW, c, cached_sheet)
         # Count existing marks among active roster (helps avoid overwriting)
@@ -265,6 +267,9 @@ def read_peace_roster(sheet, cached_sheet=None) -> dict:
             'field': FIELDS[kind],
             'week': _week_number(tag),
             'tag': tag,
+            'assignment_tag': (
+                str(assignment_tag).strip() if not _blank(assignment_tag) else ''
+            ),
             'denominator': _number(denom),
             'occupied': not _blank(tag) or not _blank(denom) or entered > 0,
             'entered': entered,
@@ -481,6 +486,14 @@ def build_write_plan(
         # Official sheet uses numeric week tags (2, 9, …), not "Week2"
         needs_tag = how == 'empty' or col['week'] != week or _blank(col['tag'])
         needs_denom = col['denominator'] != denom_n
+        assignment_tag = str(a.get('display') or '').strip()
+        existing_assignment = str(col.get('assignment_tag') or '').strip()
+        # Row 10 Assignment Tag — always fill for new columns; refresh when blank/different
+        needs_assignment_tag = bool(assignment_tag) and (
+            how == 'empty'
+            or _blank(existing_assignment)
+            or existing_assignment != assignment_tag
+        )
         column_plans.append({
             'slot_key': slot_key,
             'assessment_id': aid,
@@ -489,10 +502,12 @@ def build_write_plan(
             'field': FIELDS[kind],
             'week': week,
             'week_tag': week,  # numeric — matches live PEACE convention
+            'assignment_tag': assignment_tag,
             'denominator': denom_n,
             'col': col['col'],
             'letter': col['letter'],
             'match_mode': how,
+            'needs_assignment_tag': needs_assignment_tag,
             'needs_tag': needs_tag,
             'needs_denom': needs_denom,
             'scores': score_writes,
@@ -566,6 +581,8 @@ def apply_write_plan(workbook, sheet, plan: dict) -> bytes:
         raise ValueError('Nothing to write.')
 
     for cp in plan['column_plans']:
+        if cp.get('needs_assignment_tag') and cp.get('assignment_tag'):
+            sheet.cell(ASSIGNMENT_TAG_ROW, cp['col']).value = cp['assignment_tag']
         if cp['needs_tag']:
             sheet.cell(TAG_ROW, cp['col']).value = cp['week_tag']
         if cp['needs_denom']:
@@ -591,6 +608,7 @@ def plan_summary_rows(plan: dict) -> list[dict]:
             'denominator': cp['denominator'],
             'display': cp['display'],
             'score_count': len(cp['scores']),
+            'needs_assignment_tag': cp.get('needs_assignment_tag', False),
             'needs_tag': cp['needs_tag'],
             'needs_denom': cp['needs_denom'],
             'match_mode': cp.get('match_mode', ''),
@@ -601,12 +619,19 @@ def plan_summary_rows(plan: dict) -> list[dict]:
 def iter_plan_cell_writes(plan: dict) -> list[dict]:
     """Flatten a writable plan into ordered A1 cell writes for live Google Sheets typing.
 
-    Only assessment cells teachers can typically edit: week tag (row 11), denominator
-    (row 12), and student scores. Does not touch ownership/structure of the workbook.
+    Assessment cells teachers can typically edit: assignment tag (row 10), week of
+    entry (row 11), denominator (row 12), and student scores.
     """
     writes = []
     for cp in plan.get('column_plans') or []:
         letter = cp['letter']
+        if cp.get('needs_assignment_tag') and cp.get('assignment_tag'):
+            writes.append({
+                'a1': f"{letter}{ASSIGNMENT_TAG_ROW}",
+                'value': cp['assignment_tag'],
+                'kind': 'assignment_tag',
+                'display': cp.get('display'),
+            })
         if cp.get('needs_tag'):
             writes.append({
                 'a1': f"{letter}{TAG_ROW}",

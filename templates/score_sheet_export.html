@@ -496,7 +496,7 @@
                                 <th>Assessment</th>
                                 <th>Scores</th>
                                 <th>How</th>
-                                <th>Tag / Denom</th>
+                                <th>Assignment / Week / Denom</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -510,7 +510,9 @@
                                 <td>{{ r.score_count }}</td>
                                 <td>{{ r.match_mode or '—' }}</td>
                                 <td>
-                                    {% if r.needs_tag %}<span class="diff-new">set tag</span>{% else %}tag ok{% endif %}
+                                    {% if r.needs_assignment_tag %}<span class="diff-new">set assignment</span>{% else %}assignment ok{% endif %}
+                                    /
+                                    {% if r.needs_tag %}<span class="diff-new">set week</span>{% else %}week ok{% endif %}
                                     /
                                     {% if r.needs_denom %}<span class="diff-changed">set denom</span>{% else %}denom ok{% endif %}
                                 </td>
