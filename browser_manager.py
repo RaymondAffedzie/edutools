@@ -521,9 +521,12 @@ def _wait_for_debug_endpoint(browser_id: str, timeout: float = 25.0) -> bool:
 def _launch_command(browser_id: str, executable: str, profile_dir: Path, login_url: str) -> list[str]:
     family = _browser_catalog()[browser_id]["family"]
     if family == "chromium":
-        # Do not pass the school URL here. A URL on the command line opens a
-        # second window when this profile is already open. The first tab is
-        # created with the debugging endpoint after startup.
+        # Start WITH a real first page/window. `--no-startup-window` plus later
+        # `/json/new` tabs leaves Playwright with an empty context
+        # (`context[0]=0 tab(s)`), so Fetch cannot call new_page()/drive Sheets.
+        # open_school_browser() only reaches this path when CDP is down, so a
+        # command-line URL will not spawn a second window on an already-open
+        # debugging profile.
         return [
             executable,
             f"--remote-debugging-address={DEBUG_HOST}",
@@ -531,7 +534,8 @@ def _launch_command(browser_id: str, executable: str, profile_dir: Path, login_u
             f"--user-data-dir={profile_dir}",
             "--no-first-run",
             "--no-default-browser-check",
-            "--no-startup-window",
+            "--start-maximized",
+            login_url or "about:blank",
         ]
     if family == "firefox":
         # Modern Firefox exposes a CDP endpoint on --remote-debugging-port.
@@ -687,10 +691,9 @@ def open_school_browser(login_url: str, browser_id: str | None = None):
             "whether your Firefox build supports remote debugging."
         )
 
-    family = _browser_catalog()[browser_id]["family"]
-    if family == "chromium":
-        # The process was started with no window. This creates the first tab.
-        return open_debug_tab(login_url)
+    # Chromium was launched with login_url as the first real page so Playwright
+    # can see a non-empty context. Extra tabs (when CDP was already up) still use
+    # open_debug_tab() above.
     return login_url
 
 
@@ -707,11 +710,9 @@ def get_school_page():
         pages = _context.pages
         if pages:
             return pages[0]
-        # Prefer CDP HTTP tab creation over Playwright new_page() on an attached
-        # Chromium session (new_page often fails with "_page" undefined).
-        open_debug_tab("about:blank")
-        pages = _context.pages
-        return pages[0] if pages else None
+        # Empty context: open a Playwright-owned tab (not /json/new).
+        page = _context.new_page()
+        return page
     except Exception:
         return None
 

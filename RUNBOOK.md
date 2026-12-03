@@ -12,7 +12,7 @@ Localhost-only. Authorised staff. Do not share credentials, saved links, or brow
 
 Shared PEACE links: `%LOCALAPPDATA%\GCIHS_Staff\my_peace_sheets.json` (Windows) or `~/.gcihs_staff/my_peace_sheets.json` (macOS/Linux). Override with `PEACE_SHEETS_REGISTRY`.
 
-Debugging browser: one Chromium debugging browser on port `9222` (`PEACE_CDP_PORT`). For Stage B, use **Launch debugging browser** on `/results/` and sign into ISMS.
+Debugging browser: one Chromium debugging browser on port `9222` (`PEACE_CDP_PORT`). For Stage B, use **Launch debugging browser** on `/results/` and sign into ISMS. Always launch it from Step 01 (not a normal Chrome window). If Fetch reports no Playwright-visible tabs, close that debugging window completely and Launch again.
 
 ---
 
