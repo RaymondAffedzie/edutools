@@ -349,6 +349,28 @@ class PeaceOfficialTests(unittest.TestCase):
         self.assertEqual(po.official_sheet_title('2026/27', 1), 'Scoresheet 202627 Term 1')
         self.assertEqual(po.term_number('Term 1'), 1)
 
+    def test_iter_plan_cell_writes_tags_denoms_scores(self):
+        plan = {
+            'column_plans': [{
+                'letter': 'K',
+                'week_tag': 3,
+                'denominator': 10,
+                'needs_tag': True,
+                'needs_denom': True,
+                'display': 'HW',
+                'scores': [
+                    {'row': 14, 'score': 8, 'previous': None, 'student_id': 'a'},
+                    {'row': 15, 'score': 9, 'previous': 9, 'student_id': 'b'},  # skip noop
+                ],
+            }],
+        }
+        writes = po.iter_plan_cell_writes(plan)
+        a1s = [w['a1'] for w in writes]
+        self.assertEqual(a1s, ['K11', 'K12', 'K14'])
+        self.assertEqual(writes[0]['value'], 3)
+        self.assertEqual(writes[1]['value'], 10)
+        self.assertEqual(writes[2]['value'], 8)
+
     def test_meta_mismatch_warnings(self):
         warnings = po._meta_mismatch_warnings(
             {'class_name': '11H1', 'term': 'Term 1', 'academic_year': '2026/27'},

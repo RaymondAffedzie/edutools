@@ -30,7 +30,7 @@ Export step offers:
 
 1. **Download PEACE CSV** — simplified layout (plus optional ISMS weekly ZIP artifacts).  
 2. **Download official PEACE XLSX** — Module-B-readable full scoresheet (no Google required).  
-3. **Automate into existing PEACE** — register the sheet link, upload or CDP-fetch Excel, preview matched cell writes, confirm `POPULATE PEACE`, then **download** and/or **push online** (Import/Replace via debugging browser). Never submits to ISMS.
+3. **Automate into existing PEACE** — register the sheet link, upload or CDP-fetch Excel, preview matched cell writes, confirm `POPULATE PEACE`, then **download** and/or **push online** (types week/denom/score cells only; works with score-area edit access). Never submits to ISMS.
 
 ---
 

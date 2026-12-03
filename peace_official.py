@@ -598,6 +598,50 @@ def plan_summary_rows(plan: dict) -> list[dict]:
     return rows
 
 
+def iter_plan_cell_writes(plan: dict) -> list[dict]:
+    """Flatten a writable plan into ordered A1 cell writes for live Google Sheets typing.
+
+    Only assessment cells teachers can typically edit: week tag (row 11), denominator
+    (row 12), and student scores. Does not touch ownership/structure of the workbook.
+    """
+    writes = []
+    for cp in plan.get('column_plans') or []:
+        letter = cp['letter']
+        if cp.get('needs_tag'):
+            writes.append({
+                'a1': f"{letter}{TAG_ROW}",
+                'value': cp['week_tag'],
+                'kind': 'tag',
+                'display': cp.get('display'),
+            })
+        if cp.get('needs_denom'):
+            writes.append({
+                'a1': f"{letter}{DENOM_ROW}",
+                'value': cp['denominator'],
+                'kind': 'denom',
+                'display': cp.get('display'),
+            })
+        for s in cp.get('scores') or []:
+            # Skip no-ops when previous already equals planned score
+            prev = s.get('previous')
+            if prev is not None and _number(prev) == _number(s['score']) and prev == s['score']:
+                continue
+            if prev is not None:
+                try:
+                    if float(prev) == float(s['score']):
+                        continue
+                except (TypeError, ValueError):
+                    pass
+            writes.append({
+                'a1': f"{letter}{s['row']}",
+                'value': s['score'],
+                'kind': 'score',
+                'student_id': s.get('student_id'),
+                'display': cp.get('display'),
+            })
+    return writes
+
+
 # ── Phase 2: official full-layout workbook from Classroom mapping ────────────
 
 KIND_ORDER = ['HW', 'CW', 'CT', 'PW', 'P-MCQ', 'P-ESS', 'P-MIX', 'P-PRAC']

@@ -629,7 +629,7 @@ def score_sheet_peace_plan():
 
 @app.route('/score-sheet/peace-apply', methods=['POST'])
 def score_sheet_peace_apply():
-    """Apply planned writes: download populated xlsx and/or push Import/Replace online."""
+    """Apply planned writes: download populated xlsx, or type assessment cells online."""
     try:
         _require_score_session()
         plan = session.get('ss_peace_plan')
@@ -644,9 +644,6 @@ def score_sheet_peace_apply():
             raise ValueError('Type POPULATE PEACE to confirm writing scores into the sheet workbook.')
 
         mode = (request.form.get('apply_mode') or 'download').strip().lower()
-        xlsx_bytes = _peace_blob_store[blob_key]
-        workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes, data_only=False)
-        out = peace_official.apply_write_plan(workbook, sheet, plan)
         meta = session.get('ss_metadata', {})
         filename = (
             f"{meta.get('class_name', 'CLASS')} PEACE populated "
@@ -657,17 +654,14 @@ def score_sheet_peace_apply():
             sid = request.form.get('sheet_id') or session.get('ss_peace_sid')
             if not sid or sid not in peace_links.load_links():
                 raise ValueError('Select a saved PEACE Sheet before pushing online.')
-            result = peace_fetch.push_peace_xlsx(sid, out, filename=filename)
-            # Keep populated bytes for optional re-download
-            new_key = str(uuid.uuid4())
-            old = session.get('ss_peace_xlsx_key')
-            if old:
-                _peace_blob_store.pop(old, None)
-            _peace_blob_store[new_key] = out
-            session['ss_peace_xlsx_key'] = new_key
-            flash(result.get('message') or 'Pushed to Google Sheets.', 'success')
+            # Cell-level writes only (week / denom / scores) — no Import/Replace ownership needed
+            result = peace_fetch.push_peace_plan_cells(sid, plan)
+            flash(result.get('message') or 'Assessment cells written to PEACE.', 'success')
             return redirect(url_for('score_sheet_export'))
 
+        xlsx_bytes = _peace_blob_store[blob_key]
+        workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes, data_only=False)
+        out = peace_official.apply_write_plan(workbook, sheet, plan)
         return send_file(
             io.BytesIO(out),
             mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

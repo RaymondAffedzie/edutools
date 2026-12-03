@@ -13,7 +13,7 @@ Classroom Marks CSV
 │  • Download official PEACE XLSX   │  ← Phase 2 (Module B ingest, no Google)
 │  • Automate existing PEACE sheet  │
 │      preview → download and/or    │
-│      push Import/Replace online   │  ← Phase 2 live write
+│      push assessment cells online │  ← Phase 2 (score areas only)
 └─────────────────┬─────────────────┘
                   │ (same PEACE Google Sheet / official file)
                   ▼
@@ -34,7 +34,7 @@ Route: `/score-sheet`
    - **Download official PEACE XLSX** — full scoresheet layout Module B can ingest via manual upload **without Google**
    - **Automate into existing PEACE** — register/select the official Google Sheet link, upload or CDP-fetch Excel, preview cell writes, confirm `POPULATE PEACE`, then:
      - **Apply & download xlsx**, and/or  
-     - **Apply & push online** (debugging browser File → Import → Replace)
+     - **Apply & push online** (types week/denom/score cells only — no sheet ownership required)
 
 Automate mode never submits to ISMS. Only `My Students=true` + `Status=active` rows are targets.
 
@@ -77,7 +77,7 @@ No Classroom file enters Module B.
 | Phase | Status |
 |---|---|
 | 1 Module A download + automate (preview → download) | Done |
-| 2 Format bridge (official XLSX + live Import/Replace + matching polish) | In progress / shipping |
+| 2 Format bridge (official XLSX + live cell writes + matching polish) | Shipping |
 | 3 Suite polish (single launcher, shared registry) | Not started |
 
 ## Out of scope
