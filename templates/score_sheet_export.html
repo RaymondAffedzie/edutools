@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Export — Score Sheet — EduTools</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+    <style>
+        .ps-wrap { max-width: 99vw; padding: 40px 28px 80px; }
+        .stepper-wrap {
+            display: flex; align-items: center; background: rgba(255,255,255,0.03);
+            border: 1px solid var(--border); border-radius: var(--radius-xl);
+            padding: 14px 20px; margin-bottom: 24px; gap: 0; max-width: 960px;
+        }
+        .step { display: flex; align-items: center; gap: 10px; flex: 1; }
+        .step-bubble {
+            width: 32px; height: 32px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-family: var(--font-head); font-size: 12px; font-weight: 700;
+            flex-shrink: 0; border: 2px solid var(--border);
+            color: var(--text-dim); background: var(--glass);
+        }
+        .step.done .step-bubble {
+            background: rgba(16, 185, 129, 0.15); border-color: #10b981; color: #34d399;
+        }
+        .step.active .step-bubble {
+            background: linear-gradient(135deg, #10b981, #059669);
+            border-color: transparent; color: white;
+        }
+        .step-label { font-size: 12px; font-weight: 600; color: var(--text-dim); white-space: nowrap; }
+        .step.active .step-label { color: var(--text); }
+        .step.done .step-label { color: var(--text-muted); }
+        .step-connector { flex: 1; height: 1px; background: var(--border); margin: 0 8px; }
+        .step-connector.done { background: rgba(16, 185, 129, 0.4); }
+
+        .ps-info-strip {
+            display: flex; flex-wrap: wrap; gap: 1.25rem; padding: 1rem 1.25rem;
+            background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25);
+            border-radius: var(--radius-md); margin-bottom: 1.5rem; max-width: 960px;
+        }
+        .ps-info-item { font-size: 0.88rem; color: var(--text-muted); }
+        .ps-info-item span { font-weight: 700; color: #34d399; }
+
+        .path-tabs {
+            display: flex; gap: 8px; margin-bottom: 18px; max-width: 960px; flex-wrap: wrap;
+        }
+        .path-tab {
+            padding: 10px 18px; border-radius: var(--radius-md); border: 1px solid var(--border);
+            background: var(--glass); color: var(--text-muted); font-weight: 700; font-size: 0.88rem;
+            cursor: pointer; font-family: var(--font-body);
+        }
+        .path-tab.on {
+            background: rgba(16, 185, 129, 0.15); border-color: #10b981; color: #34d399;
+        }
+        .path-panel { display: none; max-width: 960px; margin-bottom: 28px; }
+        .path-panel.on { display: block; }
+
+        .export-grid {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;
+            margin-bottom: 12px;
+        }
+        @media (max-width: 800px) { .export-grid { grid-template-columns: 1fr; } }
+        .export-card, .auto-card {
+            background: var(--glass); border: 1px solid var(--border);
+            border-radius: var(--radius-xl); padding: 22px; display: flex; flex-direction: column; gap: 12px;
+        }
+        .export-card h3, .auto-card h3 {
+            font-family: var(--font-head); font-size: 16px; font-weight: 700;
+            display: flex; align-items: center; gap: 8px;
+        }
+        .export-card h3 .material-icons-round,
+        .auto-card h3 .material-icons-round { font-size: 20px; color: #34d399; }
+        .export-card p, .auto-card p { font-size: 0.82rem; color: var(--text-muted); line-height: 1.5; flex: 1; }
+        .ps-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+            padding: 0.7rem 1.2rem; font-size: 0.88rem; font-weight: 700;
+            font-family: var(--font-body); border: none; border-radius: var(--radius-md);
+            cursor: pointer; text-decoration: none; width: 100%;
+        }
+        .ps-btn-primary {
+            background: linear-gradient(135deg, #10b981, #059669); color: white;
+            box-shadow: 0 4px 14px rgba(16, 185, 129, 0.25);
+        }
+        .ps-btn-teal { background: linear-gradient(135deg, #00bfa5, #00897b); color: white; }
+        .ps-btn-amber { background: linear-gradient(135deg, #f59e0b, #d97706); color: white; }
+        .ps-btn-blue { background: linear-gradient(135deg, #3b82f6, #2563eb); color: white; }
+        .ps-btn-secondary {
+            background: var(--glass-md); color: var(--text-muted); border: 1px solid var(--border);
+        }
+        .week-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+        .week-chip {
+            padding: 4px 10px; border-radius: 16px; font-size: 11px; font-weight: 600;
+            border: 1px solid var(--border); background: var(--glass); color: var(--text-muted);
+            cursor: pointer; user-select: none;
+        }
+        .week-chip.on {
+            background: rgba(0, 191, 165, 0.15); border-color: var(--teal); color: var(--teal);
+        }
+
+        .field-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+        .field-row label { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--text-dim); flex: 1; min-width: 180px; }
+        .field-row input, .field-row select {
+            padding: 0.55rem 0.7rem; border-radius: var(--radius-sm);
+            border: 1px solid var(--border); background: rgba(0,0,0,0.25); color: var(--text);
+            font-family: var(--font-body); font-size: 0.88rem;
+        }
+        .status-pill {
+            display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem;
+            padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border);
+            color: var(--text-muted);
+        }
+        .status-pill.ok { border-color: #10b981; color: #34d399; background: rgba(16,185,129,0.1); }
+        .status-pill.warn { border-color: #f59e0b; color: #fbbf24; background: rgba(245,158,11,0.1); }
+
+        .table-note { font-size: 0.82rem; color: var(--text-dim); margin-bottom: 0.75rem; }
+        .table-wrapper {
+            overflow-x: auto; overflow-y: auto; max-height: 55vh;
+            border: 1px solid var(--border); border-radius: var(--radius-md);
+        }
+        table { border-collapse: collapse; font-size: 0.78rem; white-space: nowrap; width: 100%; }
+        th, td {
+            padding: 0.45rem 0.65rem; border-bottom: 1px solid rgba(255,255,255,0.06);
+            border-right: 1px solid rgba(255,255,255,0.06); text-align: left;
+        }
+        th { background: #1a73e8; color: white; position: sticky; top: 0; z-index: 10; font-weight: 600; }
+        tr.row-meta0 td { background: rgba(254, 249, 195, 0.08); color: #fde68a; font-weight: 600; }
+        tr.row-meta1 td { background: rgba(239, 246, 255, 0.06); color: #93c5fd; }
+        tr.row-meta2 td { background: rgba(240, 253, 244, 0.06); color: #86efac; }
+        tr.row-meta3 td { background: rgba(253, 244, 255, 0.06); color: #d8b4fe; }
+        tr.row-header td { background: #1a73e8; color: white; font-weight: 600; }
+        tr.row-student td { background: rgba(255,255,255,0.02); color: var(--text); }
+        tr.row-student:nth-child(even) td { background: rgba(255,255,255,0.04); }
+
+        .diff-table th { background: #0f766e; }
+        .diff-changed { color: #fbbf24; }
+        .diff-new { color: #34d399; }
+
+        .footer-bar {
+            display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+            gap: 12px; padding: 18px 28px; background: var(--glass); border: 1px solid var(--border);
+            border-radius: var(--radius-xl); margin-top: 20px; max-width: 960px;
+        }
+        .ps-alert-error {
+            padding: 0.85rem 1rem; background: rgba(220, 38, 38, 0.1); color: #fca5a5;
+            border-radius: var(--radius-sm); margin-bottom: 16px; border-left: 4px solid #dc2626;
+            font-size: 0.9rem; max-width: 960px;
+        }
+        .ps-alert-ok {
+            padding: 0.85rem 1rem; background: rgba(16, 185, 129, 0.1); color: #6ee7b7;
+            border-radius: var(--radius-sm); margin-bottom: 16px; border-left: 4px solid #10b981;
+            font-size: 0.9rem; max-width: 960px;
+        }
+        .section-label {
+            font-family: var(--font-head); font-size: 11px; font-weight: 700;
+            letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim);
+            margin: 8px 0 12px;
+        }
+        .hint { font-size: 0.8rem; color: var(--text-dim); line-height: 1.45; }
+        .stack { display: flex; flex-direction: column; gap: 14px; }
+        .auto-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        @media (max-width: 800px) { .auto-grid { grid-template-columns: 1fr; } }
+        .confirm-box {
+            margin-top: 8px; padding: 14px; border: 1px dashed rgba(16,185,129,0.4);
+            border-radius: var(--radius-md); background: rgba(16,185,129,0.05);
+        }
+    </style>
+</head>
+<body>
+    <div class="bg-canvas" aria-hidden="true">
+        <div class="bg-orb"></div>
+        <div class="bg-orb"></div>
+        <div class="bg-orb"></div>
+    </div>
+
+    <nav class="island-nav" aria-label="Main navigation">
+        <div class="nav-logo"><span class="material-icons-round">school</span></div>
+        <div class="nav-divider"></div>
+        <a href="/" class="nav-item" data-tooltip="Home"><span class="material-icons-round">home</span></a>
+        <a href="/group-generator" class="nav-item" data-tooltip="Group Generator"><span class="material-icons-round">group_work</span></a>
+        <a href="/student-picker" class="nav-item" data-tooltip="Student Picker"><span class="material-icons-round">how_to_reg</span></a>
+        <a href="/score-sheet" class="nav-item active" data-tooltip="Score Sheet"><span class="material-icons-round">table_chart</span></a>
+        <a href="/pdf-extractor" class="nav-item" data-tooltip="PDF Extractor"><span class="material-icons-round">picture_as_pdf</span></a>
+    </nav>
+
+    <div class="page-wrap">
+        <div class="ps-wrap">
+            <div class="page-header" style="padding-left: 0; padding-right: 0;">
+                <div class="breadcrumb">
+                    <a href="/"><span class="material-icons-round">home</span> Home</a>
+                    <span class="material-icons-round">chevron_right</span>
+                    <a href="{{ url_for('score_sheet_upload') }}">Score Sheet</a>
+                    <span class="material-icons-round">chevron_right</span>
+                    <span>Export</span>
+                </div>
+                <h1>Preview &amp; <span style="background: linear-gradient(135deg, #10b981, #34d399); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;">Export</span></h1>
+                <p>Module A — Classroom → PEACE: download a generated file, or populate an existing official PEACE sheet. ISMS weekly downloads remain optional side artifacts (Module B is separate).</p>
+            </div>
+
+            <div class="stepper-wrap">
+                <div class="step done">
+                    <div class="step-bubble"><span class="material-icons-round" style="font-size:14px;">check</span></div>
+                    <span class="step-label">Upload CSV</span>
+                </div>
+                <div class="step-connector done"></div>
+                <div class="step done">
+                    <div class="step-bubble"><span class="material-icons-round" style="font-size:14px;">check</span></div>
+                    <span class="step-label">Map &amp; Resolve</span>
+                </div>
+                <div class="step-connector done"></div>
+                <div class="step active">
+                    <div class="step-bubble">3</div>
+                    <span class="step-label">Export</span>
+                </div>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+              {% if messages %}
+                {% for category, msg in messages %}
+                  <div class="{{ 'ps-alert-ok' if category == 'success' else 'ps-alert-error' }}">
+                      <span class="material-icons-round" style="font-size:16px;vertical-align:-3px;margin-right:6px;">{{ 'check_circle' if category == 'success' else 'warning' }}</span>{{ msg }}
+                  </div>
+                {% endfor %}
+              {% endif %}
+            {% endwith %}
+
+            <div class="ps-info-strip">
+                <div class="ps-info-item">Class: <span>{{ meta.class_name }}</span></div>
+                <div class="ps-info-item">Year: <span>{{ meta.academic_year }}</span></div>
+                <div class="ps-info-item">Term: <span>{{ meta.term }}</span></div>
+                <div class="ps-info-item">Subject: <span>{{ meta.subject }}</span></div>
+                <div class="ps-info-item">Subject ID: <span>{{ meta.subject_id }}</span></div>
+                <div class="ps-info-item">Students: <span>{{ student_count }}</span></div>
+                <div class="ps-info-item">Mapped: <span>{{ mapped_count }}</span></div>
+            </div>
+
+            <div class="path-tabs" role="tablist">
+                <button type="button" class="path-tab on" data-path="download" id="tabDownload">Download generated PEACE</button>
+                <button type="button" class="path-tab" data-path="automate" id="tabAutomate">Automate into existing PEACE</button>
+            </div>
+
+            <!-- ── Download path ── -->
+            <div class="path-panel on" id="panelDownload">
+                <div class="section-label">Downloads</div>
+                <div class="export-grid">
+                    <div class="export-card">
+                        <h3><span class="material-icons-round">table_chart</span> PEACE Sheet</h3>
+                        <p>Simplified PEACE CSV from your component slot assignments (manual / archive path). Week-of-entry comes from Classroom headers.</p>
+                        <form method="POST" action="{{ url_for('score_sheet_download_peace') }}">
+                            <button type="submit" class="ps-btn ps-btn-primary">
+                                <span class="material-icons-round">download</span> Download PEACE
+                            </button>
+                        </form>
+                    </div>
+
+                    <div class="export-card">
+                        <h3><span class="material-icons-round">assignment</span> ISMS Weekly</h3>
+                        <p>Optional offline weekly CSVs with conflict resolution. This does <strong>not</strong> run Module B / ISMS automation.</p>
+                        <div class="week-chips" id="weekChips">
+                            {% for w in isms_weeks %}
+                            <button type="button" class="week-chip on" data-week="{{ w }}" onclick="this.classList.toggle('on')">W{{ w }}</button>
+                            {% endfor %}
+                        </div>
+                        <form method="POST" action="{{ url_for('score_sheet_download_isms') }}" id="ismsForm">
+                            <input type="hidden" name="weeks" id="ismsWeeks" value="{{ isms_weeks | join(',') }}">
+                            <button type="submit" class="ps-btn ps-btn-teal">
+                                <span class="material-icons-round">download</span> Download ISMS
+                            </button>
+                        </form>
+                    </div>
+
+                    <div class="export-card">
+                        <h3><span class="material-icons-round">folder_zip</span> Both (ZIP)</h3>
+                        <p>Simplified PEACE CSV plus selected ISMS weekly files in one archive.</p>
+                        <form method="POST" action="{{ url_for('score_sheet_download_both') }}" id="bothForm">
+                            <input type="hidden" name="weeks" id="bothWeeks" value="{{ isms_weeks | join(',') }}">
+                            <button type="submit" class="ps-btn ps-btn-amber">
+                                <span class="material-icons-round">download</span> Download Both
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <div class="section-label">Simplified PEACE Preview — {{ filename }}</div>
+                <p class="table-note">Showing {{ preview_count }} student row{{ 's' if preview_count != 1 else '' }}. Scroll horizontally to review all columns.</p>
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                {% for col in columns %}
+                                <th>{{ col }}</th>
+                                {% endfor %}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                            {% if loop.index0 == 0 %}
+                            <tr class="row-meta0">
+                            {% elif loop.index0 == 1 %}
+                            <tr class="row-meta1">
+                            {% elif loop.index0 == 2 %}
+                            <tr class="row-meta2">
+                            {% elif loop.index0 == 3 %}
+                            <tr class="row-meta3">
+                            {% elif loop.index0 == 4 %}
+                            <tr class="row-header">
+                            {% else %}
+                            <tr class="row-student">
+                            {% endif %}
+                                {% for cell in row %}
+                                <td>{{ cell }}</td>
+                                {% endfor %}
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ── Automate path ── -->
+            <div class="path-panel" id="panelAutomate">
+                <div class="section-label">Automate into existing official PEACE sheet</div>
+                <p class="hint" style="margin-bottom:14px;max-width:960px;">
+                    Plans mapped Classroom scores onto the <strong>official</strong> PEACE workbook
+                    (type / week / denominator columns) used by GCIHS Module B.
+                    Use <strong>one</strong> debugging browser window (Open once, then Fetch reuses it),
+                    or upload an Excel export. After preview, download the populated <code>.xlsx</code>
+                    and Import/Replace it into Google Sheets — Phase 1 does not push live into the online sheet,
+                    and never submits to ISMS.
+                </p>
+
+                <div class="auto-grid">
+                    <div class="auto-card stack">
+                        <h3><span class="material-icons-round">link</span> Saved PEACE links</h3>
+                        <p>Register the same Google Sheet link you use in Module B. Links are stored locally in <code>my_peace_sheets.json</code>.</p>
+                        <form method="POST" action="{{ url_for('score_sheet_peace_links') }}" class="stack">
+                            <input type="hidden" name="action" value="register">
+                            <div class="field-row">
+                                <label>Sheet URL
+                                    <input type="url" name="sheet_url" placeholder="https://docs.google.com/spreadsheets/d/.../edit" required>
+                                </label>
+                                <label>Display name (optional)
+                                    <input type="text" name="sheet_name" placeholder="e.g. 11H1 ICT Term 1" maxlength="100">
+                                </label>
+                            </div>
+                            <button type="submit" class="ps-btn ps-btn-secondary" style="width:auto">
+                                <span class="material-icons-round">save</span> Save PEACE link
+                            </button>
+                        </form>
+
+                        {% if peace_links %}
+                        {% if selected_peace_sid and peace_links.get(selected_peace_sid) %}
+                        <div class="ps-alert-ok" style="margin:0;">
+                            Selected:
+                            <strong>{{ peace_links[selected_peace_sid].get('label') or selected_peace_sid[-8:] }}</strong>
+                            — open in browser or upload Excel to build a preview.
+                        </div>
+                        {% endif %}
+                        <div class="field-row">
+                            <label>Select saved sheet
+                                <select id="savedPeaceSelect" name="sheet_id">
+                                    <option value="">— choose —</option>
+                                    {% for sid, item in peace_links.items() %}
+                                    <option value="{{ sid }}" {% if sid == selected_peace_sid %}selected{% endif %}>
+                                        {{ item.get('label') or item.get('custom_name') or sid[-8:] }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </label>
+                        </div>
+                        <div class="field-row">
+                            <form method="POST" action="{{ url_for('score_sheet_peace_links') }}" id="selectPeaceForm" style="margin:0">
+                                <input type="hidden" name="action" value="select">
+                                <input type="hidden" name="sheet_id" id="selectPeaceSid" value="{{ selected_peace_sid }}">
+                                <button type="submit" class="ps-btn ps-btn-teal" style="width:auto">
+                                    <span class="material-icons-round">check</span> Use selected
+                                </button>
+                            </form>
+                            <form method="POST" action="{{ url_for('score_sheet_peace_open') }}" id="openPeaceForm" style="margin:0">
+                                <input type="hidden" name="sheet_id" id="openPeaceSid" value="{{ selected_peace_sid }}">
+                                <button type="submit" class="ps-btn ps-btn-primary" style="width:auto" {% if not selected_peace_sid %}disabled{% endif %}>
+                                    <span class="material-icons-round">open_in_browser</span> Open in browser
+                                </button>
+                            </form>
+                            <form method="POST" action="{{ url_for('score_sheet_peace_links') }}" id="removePeaceForm" style="margin:0"
+                                  onsubmit="return confirm('Remove this saved PEACE link?')">
+                                <input type="hidden" name="action" value="remove">
+                                <input type="hidden" name="sheet_id" id="removePeaceSid" value="{{ selected_peace_sid }}">
+                                <button type="submit" class="ps-btn ps-btn-secondary" style="width:auto">
+                                    <span class="material-icons-round">delete</span> Remove
+                                </button>
+                            </form>
+                        </div>
+                        <script>
+                            (function () {
+                                const sel = document.getElementById('savedPeaceSelect');
+                                const sync = () => {
+                                    ['selectPeaceSid', 'removePeaceSid', 'openPeaceSid', 'fetchPeaceSid'].forEach(id => {
+                                        const el = document.getElementById(id);
+                                        if (el) el.value = sel.value;
+                                    });
+                                    const openBtn = document.querySelector('#openPeaceForm button');
+                                    const fetchBtn = document.querySelector('#fetchPeaceForm button');
+                                    if (openBtn) openBtn.disabled = !sel.value;
+                                    if (fetchBtn) fetchBtn.disabled = !sel.value;
+                                };
+                                sel.addEventListener('change', sync);
+                                sync();
+                            })();
+                        </script>
+                        {% else %}
+                        <p class="hint">No saved links yet. Paste a PEACE Sheet URL above, or upload an Excel export below.</p>
+                        {% endif %}
+                    </div>
+
+                    <div class="auto-card stack">
+                        <h3><span class="material-icons-round">upload_file</span> Build populate preview</h3>
+                        <p>Upload a Microsoft Excel export of the official PEACE scoresheet, or open the sheet in the debugging browser and fetch it.</p>
+                        <div>
+                            {% if cdp_ready %}
+                            <span class="status-pill ok"><span class="material-icons-round" style="font-size:14px;">wifi</span> CDP browser ready</span>
+                            {% else %}
+                            <span class="status-pill warn"><span class="material-icons-round" style="font-size:14px;">wifi_off</span> CDP not detected — click Open in browser, or upload Excel</span>
+                            {% endif %}
+                        </div>
+
+                        <form method="POST" action="{{ url_for('score_sheet_peace_plan') }}" enctype="multipart/form-data" class="stack">
+                            <input type="hidden" name="source" value="upload">
+                            <label style="font-size:0.78rem;color:var(--text-dim);display:flex;flex-direction:column;gap:4px;">
+                                Official PEACE .xlsx
+                                <input type="file" name="peace_file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+                            </label>
+                            <button type="submit" class="ps-btn ps-btn-blue">
+                                <span class="material-icons-round">preview</span> Preview from upload
+                            </button>
+                        </form>
+
+                        <form method="POST" action="{{ url_for('score_sheet_peace_plan') }}" class="stack" id="fetchPeaceForm">
+                            <input type="hidden" name="source" value="fetch">
+                            <input type="hidden" name="sheet_id" id="fetchPeaceSid" value="{{ selected_peace_sid }}">
+                            <button type="submit" class="ps-btn ps-btn-primary" {% if not selected_peace_sid %}disabled title="Select a saved PEACE link first"{% endif %}>
+                                <span class="material-icons-round">cloud_download</span> Fetch via browser &amp; preview
+                            </button>
+                        </form>
+                        <p class="hint">Matching uses Student ID from Classroom column C (e.g. <code>12207-074@gcihs.edu.gh</code> → <code>12207-074</code>), with surname + first name as fallback. Only <code>My Students=true</code> + <code>Status=active</code> rows are written. New scores claim a free HW/CW/… column (or reuse the same week+denom); existing assessments with a different denominator are never overwritten.</p>
+                    </div>
+                </div>
+
+                {% if peace_plan %}
+                <div class="section-label" style="margin-top:22px;">Populate preview / diff</div>
+                <div class="ps-info-strip">
+                    <div class="ps-info-item">Matched: <span>{{ peace_plan.matched_students }}</span> / {{ peace_plan.peace_active_roster }} active</div>
+                    <div class="ps-info-item">Columns: <span>{{ peace_plan.column_plans|length }}</span></div>
+                    <div class="ps-info-item">Writable: <span>{{ 'yes' if peace_plan.writable else 'no' }}</span></div>
+                    {% if peace_plan.meta and peace_plan.meta.sheet_title %}
+                    <div class="ps-info-item">Tab: <span>{{ peace_plan.meta.sheet_title }}</span></div>
+                    {% endif %}
+                </div>
+
+                {% if peace_plan.errors %}
+                <div class="ps-alert-error">
+                    <strong>Blocking:</strong>
+                    {% for e in peace_plan.errors[:8] %}{{ e }}{% if not loop.last %}; {% endif %}{% endfor %}
+                </div>
+                {% endif %}
+                {% if peace_plan.warnings %}
+                <div class="ps-alert-error" style="border-left-color:#f59e0b;color:#fbbf24;background:rgba(245,158,11,0.08);">
+                    <strong>Warnings:</strong>
+                    {% for w in peace_plan.warnings[:8] %}{{ w }}{% if not loop.last %}; {% endif %}{% endfor %}
+                </div>
+                {% endif %}
+                {% if peace_plan.unmatched_classroom %}
+                <p class="hint" style="margin-bottom:10px;">
+                    Unmatched Classroom students: {{ peace_plan.unmatched_classroom|length }}
+                    (e.g. {% for u in peace_plan.unmatched_classroom[:3] %}{{ u.get('id') or u.get('name') }}{% if not loop.last %}, {% endif %}{% endfor %}{% if peace_plan.unmatched_classroom|length > 3 %}…{% endif %})
+                </p>
+                {% endif %}
+
+                <div class="table-wrapper" style="max-height:40vh;margin-bottom:16px;">
+                    <table class="diff-table">
+                        <thead>
+                            <tr>
+                                <th>Col</th>
+                                <th>Field</th>
+                                <th>Week</th>
+                                <th>Denom</th>
+                                <th>Assessment</th>
+                                <th>Scores</th>
+                                <th>How</th>
+                                <th>Tag / Denom</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for r in peace_plan_rows %}
+                            <tr>
+                                <td>{{ r.letter }}</td>
+                                <td>{{ r.field }}</td>
+                                <td>{{ r.week }}</td>
+                                <td>{{ r.denominator }}</td>
+                                <td>{{ r.display }}</td>
+                                <td>{{ r.score_count }}</td>
+                                <td>{{ r.match_mode or '—' }}</td>
+                                <td>
+                                    {% if r.needs_tag %}<span class="diff-new">set tag</span>{% else %}tag ok{% endif %}
+                                    /
+                                    {% if r.needs_denom %}<span class="diff-changed">set denom</span>{% else %}denom ok{% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                {% if peace_plan.writable %}
+                <div class="confirm-box stack">
+                    <p class="hint">
+                        <strong>Phase 1:</strong> Apply downloads a populated official <code>.xlsx</code> —
+                        it does <em>not</em> write live into Google Sheets.
+                        Next: open the same PEACE Google Sheet → File → Import → Upload →
+                        <strong>Replace current sheet</strong> (or Replace spreadsheet).
+                        This module never opens ISMS.
+                    </p>
+                    <form method="POST" action="{{ url_for('score_sheet_peace_apply') }}" class="field-row">
+                        <label style="flex:2;">Type <strong>POPULATE PEACE</strong> to confirm
+                            <input type="text" name="confirm_phrase" autocomplete="off" placeholder="POPULATE PEACE" required>
+                        </label>
+                        <button type="submit" class="ps-btn ps-btn-primary" style="width:auto;align-self:flex-end;">
+                            <span class="material-icons-round">download</span> Apply &amp; download populated xlsx
+                        </button>
+                    </form>
+                </div>
+                {% endif %}
+                {% endif %}
+            </div>
+
+            <div class="footer-bar">
+                <a href="{{ url_for('score_sheet_mapping') }}" class="ps-btn ps-btn-secondary" style="width:auto">
+                    <span class="material-icons-round">arrow_back</span> Back to Mapping
+                </a>
+                <form method="POST" action="{{ url_for('score_sheet_done') }}" style="margin:0">
+                    <button type="submit" class="ps-btn ps-btn-secondary" style="width:auto">
+                        <span class="material-icons-round">restart_alt</span> Start Over
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+<script>
+    function selectedWeeks() {
+        return [...document.querySelectorAll('#weekChips .week-chip.on')]
+            .map(b => b.dataset.week).join(',');
+    }
+    function syncWeeks() {
+        const w = selectedWeeks();
+        const a = document.getElementById('ismsWeeks');
+        const b = document.getElementById('bothWeeks');
+        if (a) a.value = w;
+        if (b) b.value = w;
+    }
+    document.getElementById('weekChips')?.addEventListener('click', () => {
+        setTimeout(syncWeeks, 0);
+    });
+    document.getElementById('ismsForm')?.addEventListener('submit', e => {
+        syncWeeks();
+        if (!document.getElementById('ismsWeeks').value) {
+            e.preventDefault();
+            alert('Select at least one week for ISMS export.');
+        }
+    });
+    document.getElementById('bothForm')?.addEventListener('submit', e => {
+        syncWeeks();
+        if (!document.getElementById('bothWeeks').value) {
+            e.preventDefault();
+            alert('Select at least one week for the combined export.');
+        }
+    });
+
+    const tabs = document.querySelectorAll('.path-tab');
+    const panels = {
+        download: document.getElementById('panelDownload'),
+        automate: document.getElementById('panelAutomate'),
+    };
+    function showPath(name) {
+        tabs.forEach(t => t.classList.toggle('on', t.dataset.path === name));
+        Object.entries(panels).forEach(([k, el]) => el.classList.toggle('on', k === name));
+        try { localStorage.setItem('ss_export_path', name); } catch (_) {}
+    }
+    tabs.forEach(t => t.addEventListener('click', () => showPath(t.dataset.path)));
+    {% if peace_plan or selected_peace_sid %}
+    showPath('automate');
+    {% else %}
+    try {
+        const saved = localStorage.getItem('ss_export_path');
+        if (saved === 'automate' || saved === 'download') showPath(saved);
+    } catch (_) {}
+    {% endif %}
+</script>
+</body>
+</html>

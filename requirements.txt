@@ -6,3 +6,5 @@ Flask-Session>=0.8.0
 pandas>=2.0
 opendataloader-pdf>=2.2.1
 gunicorn>=22.0
+openpyxl>=3.1,<4.0
+playwright>=1.45,<2.0

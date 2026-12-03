@@ -255,18 +255,16 @@
             animation-delay: 1.2s;
         }
 
-        .module-card:nth-child(5) {
-            animation-delay: 1.5s;
-        }
-
-        .module-card.card-peace::before {
+        .module-card.card-scoresheet::before {
             background: radial-gradient(ellipse at top left, rgba(16, 185, 129, 0.12), transparent 60%);
         }
 
-        .card-peace .card-arrow {
+        .card-scoresheet .card-arrow {
             background: rgba(16, 185, 129, 0.15);
             color: #10b981;
         }
+
+        .module-card.card-pdf::before {
             background: radial-gradient(ellipse at top left, rgba(251, 191, 36, 0.12), transparent 60%);
         }
 
@@ -350,14 +348,11 @@
         <a href="/student-picker" class="nav-item" data-tooltip="Student Picker">
             <span class="material-icons-round">how_to_reg</span>
         </a>
-        <a href="/assessment-generator" class="nav-item" data-tooltip="Assessment Generator">
-            <span class="material-icons-round">assignment</span>
+        <a href="/score-sheet" class="nav-item" data-tooltip="Score Sheet">
+            <span class="material-icons-round">table_chart</span>
         </a>
         <a href="/pdf-extractor" class="nav-item" data-tooltip="PDF Extractor">
             <span class="material-icons-round">picture_as_pdf</span>
-        </a>
-        <a href="/peace-sheet" class="nav-item" data-tooltip="PEACE Sheet">
-            <span class="material-icons-round">table_chart</span>
         </a>
     </nav>
 
@@ -371,15 +366,14 @@
                 <span class="brand-product">EduTools</span>
             </div>
             <h1>Classroom <span>reimagined.</span></h1>
-            <p>A unified suite of intelligent tools built for modern educators — from student grouping to weekly
-                assessment generation.</p>
+            <p>A unified suite of intelligent tools built for modern educators — from student grouping to Classroom score sheet exports.</p>
         </section>
 
         <!-- Info Strip -->
         <div class="info-strip">
             <div class="info-strip-item">
                 <span class="material-icons-round">diversity_3</span>
-                <span>5 Modules available</span>
+                <span>4 Modules available</span>
             </div>
             <div class="info-strip-item">
                 <span class="material-icons-round">upload_file</span>
@@ -518,66 +512,40 @@
                     </div>
                 </a>
 
-                <!-- Assessment Generator Card -->
-                <a href="/assessment-generator" class="module-card card-assessment">
+                <!-- Classroom Score Sheet Card (merged PEACE + ISMS) -->
+                <a href="/score-sheet" class="module-card card-scoresheet">
                     <div class="card-illus">
                         <svg viewBox="0 0 280 130" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <!-- Background pool -->
-                            <ellipse cx="140" cy="118" rx="120" ry="10" fill="rgba(0,191,165,0.07)" />
-                            <!-- Document-shaped drops -->
-                            <rect x="72" y="10" width="50" height="78" rx="6" fill="rgba(0,191,165,0.12)"
-                                stroke="rgba(0,191,165,0.4)" stroke-width="1" />
-                            <rect x="158" y="10" width="50" height="78" rx="6" fill="rgba(0,191,165,0.12)"
-                                stroke="rgba(0,191,165,0.4)" stroke-width="1" />
-                            <!-- Lines on docs -->
-                            <line x1="82" y1="28" x2="112" y2="28" stroke="rgba(0,191,165,0.5)" stroke-width="1.5"
-                                stroke-linecap="round" />
-                            <line x1="82" y1="38" x2="112" y2="38" stroke="rgba(0,191,165,0.35)" stroke-width="1.5"
-                                stroke-linecap="round" />
-                            <line x1="82" y1="48" x2="100" y2="48" stroke="rgba(0,191,165,0.35)" stroke-width="1.5"
-                                stroke-linecap="round" />
-                            <line x1="82" y1="58" x2="108" y2="58" stroke="rgba(0,191,165,0.35)" stroke-width="1.5"
-                                stroke-linecap="round" />
-                            <line x1="168" y1="28" x2="198" y2="28" stroke="rgba(0,191,165,0.5)" stroke-width="1.5"
-                                stroke-linecap="round" />
-                            <line x1="168" y1="38" x2="198" y2="38" stroke="rgba(0,191,165,0.35)" stroke-width="1.5"
-                                stroke-linecap="round" />
-                            <line x1="168" y1="48" x2="186" y2="48" stroke="rgba(0,191,165,0.35)" stroke-width="1.5"
-                                stroke-linecap="round" />
-                            <line x1="168" y1="58" x2="194" y2="58" stroke="rgba(0,191,165,0.35)" stroke-width="1.5"
-                                stroke-linecap="round" />
-                            <!-- Water drip from docs -->
-                            <path
-                                d="M97 88 C97 100 92 106 92 112 C92 116 94 118 97 118 C100 118 102 116 102 112 C102 106 97 100 97 88Z"
-                                fill="rgba(0,191,165,0.3)" stroke="rgba(0,191,165,0.6)" stroke-width="1" />
-                            <path
-                                d="M183 88 C183 100 178 106 178 112 C178 116 180 118 183 118 C186 118 188 116 188 112 C188 106 183 100 183 88Z"
-                                fill="rgba(0,191,165,0.3)" stroke="rgba(0,191,165,0.6)" stroke-width="1" />
-                            <!-- Splash ripples -->
-                            <ellipse cx="97" cy="118" rx="14" ry="3" stroke="rgba(0,191,165,0.35)" stroke-width="1"
-                                fill="none" />
-                            <ellipse cx="183" cy="118" rx="14" ry="3" stroke="rgba(0,191,165,0.35)" stroke-width="1"
-                                fill="none" />
-                            <!-- Checkmark in docs -->
-                            <path d="M84 70 L90 76 L110 60" stroke="rgba(0,191,165,0.8)" stroke-width="2"
-                                stroke-linecap="round" stroke-linejoin="round" fill="none" />
-                            <path d="M170 70 L176 76 L196 60" stroke="rgba(0,191,165,0.8)" stroke-width="2"
-                                stroke-linecap="round" stroke-linejoin="round" fill="none" />
+                            <ellipse cx="140" cy="120" rx="115" ry="9" fill="rgba(16,185,129,0.07)" />
+                            <rect x="50" y="10" width="180" height="100" rx="8" fill="rgba(16,185,129,0.08)" stroke="rgba(16,185,129,0.35)" stroke-width="1" />
+                            <rect x="50" y="10" width="180" height="20" rx="8" fill="rgba(16,185,129,0.2)" />
+                            <rect x="50" y="26" width="180" height="4" fill="rgba(16,185,129,0.2)" />
+                            <line x1="95" y1="10" x2="95" y2="110" stroke="rgba(16,185,129,0.2)" stroke-width="1" />
+                            <line x1="140" y1="10" x2="140" y2="110" stroke="rgba(16,185,129,0.2)" stroke-width="1" />
+                            <line x1="185" y1="10" x2="185" y2="110" stroke="rgba(16,185,129,0.2)" stroke-width="1" />
+                            <line x1="50" y1="46" x2="230" y2="46" stroke="rgba(16,185,129,0.15)" stroke-width="1" />
+                            <line x1="50" y1="62" x2="230" y2="62" stroke="rgba(16,185,129,0.15)" stroke-width="1" />
+                            <line x1="50" y1="78" x2="230" y2="78" stroke="rgba(16,185,129,0.15)" stroke-width="1" />
+                            <line x1="50" y1="94" x2="230" y2="94" stroke="rgba(16,185,129,0.15)" stroke-width="1" />
+                            <rect x="98" y="48" width="38" height="12" rx="3" fill="rgba(16,185,129,0.15)" />
+                            <rect x="98" y="64" width="38" height="12" rx="3" fill="rgba(16,185,129,0.15)" />
+                            <rect x="143" y="48" width="38" height="12" rx="3" fill="rgba(16,185,129,0.1)" />
+                            <rect x="188" y="30" width="38" height="80" rx="3" fill="rgba(251,191,36,0.08)" />
+                            <ellipse cx="140" cy="122" rx="16" ry="3" stroke="rgba(16,185,129,0.3)" stroke-width="1" fill="none" />
                         </svg>
                     </div>
                     <div class="card-tag">
-                        <span class="badge badge-teal">
-                            <span class="material-icons-round" style="font-size:11px">assignment</span>
+                        <span class="badge" style="background:rgba(16,185,129,0.12);color:#34d399;border:1px solid rgba(16,185,129,0.3);">
+                            <span class="material-icons-round" style="font-size:11px">table_chart</span>
                             Assessment Tool
                         </span>
                     </div>
-                    <h2>ISMS Automation</h2>
-                    <p>Upload Google Classroom grade-book CSV file and generate formatted weekly ISMS assessment output
-                        files ready for import.</p>
+                    <h2>Classroom Score Sheet</h2>
+                    <p>Module A — Classroom → PEACE. Map slots once, then download a generated PEACE file or automate into your existing official PEACE sheet. ISMS live populate stays in Module B.</p>
                     <div class="card-footer">
                         <div class="flex gap-2">
-                            <span class="badge badge-muted">Automate</span>
-                            <span class="badge badge-muted">File Download</span>
+                            <span class="badge badge-muted">PEACE export</span>
+                            <span class="badge badge-muted">ISMS weekly</span>
                         </div>
                         <div class="card-arrow">
                             <span class="material-icons-round">arrow_forward</span>
@@ -633,62 +601,6 @@
                         <div class="flex gap-2">
                             <span class="badge badge-muted">PDF upload</span>
                             <span class="badge badge-muted">Multi-format</span>
-                        </div>
-                        <div class="card-arrow">
-                            <span class="material-icons-round">arrow_forward</span>
-                        </div>
-                    </div>
-                </a>
-
-                <!-- PEACE Sheet Generator Card -->
-                <a href="/peace-sheet" class="module-card card-peace">
-                    <div class="card-illus">
-                        <svg viewBox="0 0 280 130" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <!-- Background pool -->
-                            <ellipse cx="140" cy="120" rx="115" ry="9" fill="rgba(16,185,129,0.07)" />
-                            <!-- Spreadsheet grid -->
-                            <rect x="50" y="10" width="180" height="100" rx="8" fill="rgba(16,185,129,0.08)" stroke="rgba(16,185,129,0.35)" stroke-width="1" />
-                            <!-- Header row -->
-                            <rect x="50" y="10" width="180" height="20" rx="8" fill="rgba(16,185,129,0.2)" />
-                            <rect x="50" y="26" width="180" height="4" fill="rgba(16,185,129,0.2)" />
-                            <!-- Column dividers -->
-                            <line x1="95" y1="10" x2="95" y2="110" stroke="rgba(16,185,129,0.2)" stroke-width="1" />
-                            <line x1="140" y1="10" x2="140" y2="110" stroke="rgba(16,185,129,0.2)" stroke-width="1" />
-                            <line x1="185" y1="10" x2="185" y2="110" stroke="rgba(16,185,129,0.2)" stroke-width="1" />
-                            <!-- Row dividers -->
-                            <line x1="50" y1="46" x2="230" y2="46" stroke="rgba(16,185,129,0.15)" stroke-width="1" />
-                            <line x1="50" y1="62" x2="230" y2="62" stroke="rgba(16,185,129,0.15)" stroke-width="1" />
-                            <line x1="50" y1="78" x2="230" y2="78" stroke="rgba(16,185,129,0.15)" stroke-width="1" />
-                            <line x1="50" y1="94" x2="230" y2="94" stroke="rgba(16,185,129,0.15)" stroke-width="1" />
-                            <!-- Cell data lines -->
-                            <line x1="60" y1="54" x2="86" y2="54" stroke="rgba(16,185,129,0.45)" stroke-width="1.5" stroke-linecap="round" />
-                            <line x1="60" y1="70" x2="86" y2="70" stroke="rgba(16,185,129,0.35)" stroke-width="1.5" stroke-linecap="round" />
-                            <line x1="60" y1="86" x2="86" y2="86" stroke="rgba(16,185,129,0.35)" stroke-width="1.5" stroke-linecap="round" />
-                            <line x1="60" y1="102" x2="86" y2="102" stroke="rgba(16,185,129,0.35)" stroke-width="1.5" stroke-linecap="round" />
-                            <!-- Score cells (highlight) -->
-                            <rect x="98" y="48" width="38" height="12" rx="3" fill="rgba(16,185,129,0.15)" />
-                            <rect x="98" y="64" width="38" height="12" rx="3" fill="rgba(16,185,129,0.15)" />
-                            <rect x="143" y="48" width="38" height="12" rx="3" fill="rgba(16,185,129,0.1)" />
-                            <!-- Total column (amber highlight) -->
-                            <rect x="188" y="30" width="38" height="80" rx="3" fill="rgba(251,191,36,0.08)" />
-                            <!-- Water drip from grid -->
-                            <path d="M140 110 C140 118 138 120 140 122 C142 120 140 118 140 110Z" fill="rgba(16,185,129,0.4)" stroke="rgba(16,185,129,0.7)" stroke-width="0.5" />
-                            <!-- Splash ring -->
-                            <ellipse cx="140" cy="122" rx="16" ry="3" stroke="rgba(16,185,129,0.3)" stroke-width="1" fill="none" />
-                        </svg>
-                    </div>
-                    <div class="card-tag">
-                        <span class="badge" style="background:rgba(16,185,129,0.12);color:#34d399;border:1px solid rgba(16,185,129,0.3);">
-                            <span class="material-icons-round" style="font-size:11px">table_chart</span>
-                            Assessment Tool
-                        </span>
-                    </div>
-                    <h2>PEACE Sheet Generator</h2>
-                    <p>Transform raw score CSVs into the standardised 56-column PEACE SHEET format ready for ISMS import. Map assessments and preview before download.</p>
-                    <div class="card-footer">
-                        <div class="flex gap-2">
-                            <span class="badge badge-muted">CSV upload</span>
-                            <span class="badge badge-muted">ISMS-ready</span>
                         </div>
                         <div class="card-arrow">
                             <span class="material-icons-round">arrow_forward</span>

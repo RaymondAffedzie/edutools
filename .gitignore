@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+flask_session/
+.DS_Store
+*.egg-info/
+.pytest_cache/
+my_peace_sheets.json
+edutools_peace_debug_profile/
+*.xlsx
+!templates/**/*.xlsx

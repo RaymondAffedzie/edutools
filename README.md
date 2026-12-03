@@ -1,6 +1,6 @@
 # EduTools
 
-A Flask-based web application providing five productivity tools for educators.
+A Flask-based web application providing productivity tools for educators.
 
 Built by **iRBbA Devs**.
 
@@ -12,9 +12,24 @@ Built by **iRBbA Devs**.
 |---|---|---|
 | **Group Generator** | `/group-generator` | Upload a student CSV and generate gender-balanced groups. |
 | **Student Picker** | `/student-picker` | Randomly select students from a loaded list. |
-| **Assessment Generator** | `/assessment-generator` | Parse structured assessment CSVs and export per-week score sheets. |
+| **Classroom Score Sheet** | `/score-sheet` | **Module A** — Classroom → PEACE: map slots, then **download** a generated PEACE file or **automate** scores into an existing official PEACE Google Sheet (preview/diff). Optional offline ISMS weekly CSVs. |
 | **PDF Extractor** | `/pdf-extractor` | Convert uploaded PDF files to Markdown, HTML, JSON, or plain text. |
-| **PEACE Sheet Generator** | `/peace-mapping` | Build PEACE-format assessment sheets from uploaded score data. |
+
+Legacy URLs `/assessment-generator` and `/peace-sheet` redirect to `/score-sheet`.
+
+**Module B** (PEACE → ISMS) lives in the separate [GCIHS Results Automation Staff](https://github.com/RaymondAffedzie/GCIHS_Results_Automation_Staff) app. See [SUITE.md](SUITE.md) for the two-module workflow and shared PEACE link / browser expectations.
+
+### Score Sheet (Module A)
+
+After one Classroom CSV upload, a single mapping session keeps PEACE slots and optional ISMS conflict resolution distinct:
+
+- **PEACE:** assign each assessment to a component slot (Homework 1–10, Classwork, Class Test, Project, progressive MCQ/Essay/Mixed/Oral).
+- **ISMS conflicts (optional):** when multiple assessments share the same week and type, resolve with **Sum** or **Reassign** for offline weekly CSV export only — PEACE slots are unchanged.
+
+Export step offers two PEACE outcomes:
+
+1. **Download generated PEACE** — simplified CSV (plus optional ISMS weekly ZIP artifacts).  
+2. **Automate into existing PEACE** — register the official sheet link, upload or CDP-fetch Excel, preview student-ID-matched cell writes (official HW/CW/CT/PW/progressive columns with WeekN + denominator), confirm, download populated `.xlsx` for Import/Replace. Never submits to ISMS.
 
 ---
 
@@ -60,6 +75,9 @@ The app will be available at `http://127.0.0.1:5000`.
 | Variable | Default | Description |
 |---|---|---|
 | `SECRET_KEY` | `edutools-dev-secret-2026` | Flask session secret key. **Change this in production.** |
+| `PORT` | `5000` | HTTP port when running via `python app.py`. |
+| `PEACE_CDP_PORT` | `9222` | Chromium remote-debugging port for optional PEACE Excel fetch. |
+| `CHROME_PATH` / `EDGE_PATH` / `BRAVE_PATH` | (auto) | Optional browser executable overrides for CDP fetch. |
 
 > **Security note:** Always set a strong, random `SECRET_KEY` environment variable before deploying to production. Never use the default key in a live environment.
 
@@ -79,15 +97,28 @@ StudentID, Surname, FirstNames, Sex
 
 A template file is provided at `templates/Group Generation Template.csv`.
 
-### Assessment Generator
+### Classroom Score Sheet
 
-Assessment column headers must follow the pattern:
+Google Classroom Marks export (supported layout):
+
+| Row | Content |
+|---|---|
+| 1 | Subject / class title (e.g. `ICT (WW) - 11H1`) |
+| 2 | Assessment codes from column E; column A may hold `YEAR 11H1-2026/27` |
+| 3 | Max points from column E |
+| 4 | Blank |
+| 5 | Class average |
+| 6+ | Students: A surname, B other names, C email/ID, D average %, E+ scores |
+
+Assessment codes must follow:
 
 ```
 TERM.WEEK.LESSON.YY/YY - AssessmentType Name
 ```
 
-Example: `1.3.2.24/25 - Homework Q1`
+Example: `1.3.2.26/27 - Homework 1`
+
+A legacy named-header sheet (`Surname`, `First Name`, `Email Address` on row 1) is still accepted.
 
 ---
 
@@ -95,6 +126,11 @@ Example: `1.3.2.24/25 - Homework Q1`
 
 ```
 app.py                  # Main Flask application
+score_sheet.py          # Shared Classroom parser + PEACE/ISMS exporters
+peace_official.py       # Official PEACE layout plan/apply (Module B–compatible)
+peace_links.py          # Saved PEACE Google Sheet registry
+peace_fetch.py          # Optional CDP Excel download of a registered sheet
+SUITE.md                # Dual-module Classroom / PEACE / ISMS workflow
 requirements.txt        # Python dependencies
 static/
   css/
@@ -103,11 +139,10 @@ templates/
   index.html            # Landing page
   group_generator.html  # Group Generator UI
   student_picker.html   # Student Picker UI
-  assessment.html       # Assessment Generator UI
+  score_sheet_upload.html
+  score_sheet_mapping.html
+  score_sheet_export.html
   pdf_extractor.html    # PDF Extractor UI
-  peace_upload.html     # PEACE Sheet upload
-  peace_mapping.html    # PEACE Sheet mapping UI
-  peace_preview.html    # PEACE Sheet preview
 flask_session/          # Server-side session storage (auto-created)
 ```
 
@@ -128,6 +163,9 @@ This project uses the following open-source libraries. See [NOTICE](NOTICE) for 
 | click | ≥ 8.3 | BSD-3-Clause |
 | pandas | ≥ 2.0 | BSD-3-Clause |
 | opendataloader-pdf | ≥ 2.2.1 | Apache-2.0 |
+| gunicorn | ≥ 22.0 | MIT |
+| openpyxl | ≥ 3.1 | MIT |
+| playwright | ≥ 1.45 | Apache-2.0 |
 
 The `opendataloader-pdf` package is licensed under the Apache License 2.0. A copy of that license and the required attribution notice are included in the [NOTICE](NOTICE) file as required by the Apache License, Section 4(d).
 

@@ -1,93 +1,30 @@
-import os, re, io, csv, json, uuid, zipfile, random, tempfile, shutil, glob
+import os, io, csv, json, uuid, zipfile, random, tempfile, shutil, glob
 from pathlib import Path
-from collections import defaultdict, Counter
 from flask import Flask, request, render_template, jsonify, send_file, send_from_directory, session, redirect, url_for, flash
 from flask_session import Session
-import pandas as pd
 import opendataloader_pdf
+
+import score_sheet as ss
+import peace_links
+import peace_official
+import peace_fetch
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'edutools-dev-secret-2026')
-app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
+app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024
 app.config['SESSION_TYPE'] = 'filesystem'
 app.config['SESSION_FILE_DIR'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'flask_session')
 os.makedirs(app.config['SESSION_FILE_DIR'], exist_ok=True)
 Session(app)
 
-# ── Assessment Generator constants ──────────────────────────────────────────
-ASSESSMENT_TYPES = {
-    'homework': 'Homework', 'classwork': 'Classwork',
-    'class test': 'ClassTest', 'classtest': 'ClassTest',
-    'project': 'Project', 'mcq': 'MCQ', 'essay': 'Essay',
-    'mixed': 'Mixed', 'orals': 'Orals', 'oral': 'Orals',
-}
-ALL_TYPES = ['Homework', 'Classwork', 'ClassTest', 'Project', 'MCQ', 'Essay', 'Mixed', 'Orals']
-OUTPUT_COLUMNS = [
-    'AdmissionNo', 'StudentName', 'Class', 'SubjectID',
-    'Homework', 'Classwork', 'ClassTest', 'Project',
-    'Attendance', 'Participation', 'Effort', 'Qualitywork',
-    'Attitude', 'Performance', 'MCQ', 'Essay', 'Mixed', 'Orals'
-]
-BEHAVIOURAL_COLS = ['Attendance', 'Participation', 'Effort', 'Qualitywork', 'Attitude', 'Performance']
-COLUMN_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)\.([\d/]+)\s*[-\u2013]?\s*(.+)$')
-META_COLS = {'surname', 'last name', 'first name', 'firstname', 'given name', 'email', 'email address', 'id', 'student id', ''}
-
-_store = {}
 _dl_store = {}
+# Larger binary blobs (PEACE xlsx) kept outside the Flask session cookie/files.
+_peace_blob_store = {}
 
 
 # ── Shared helpers ───────────────────────────────────────────────────────────
 def fix_name(word):
-    return '-'.join(p.capitalize() for p in word.split('-'))
-
-
-# ── Assessment helpers ───────────────────────────────────────────────────────
-def detect_atype(label):
-    lower = label.strip().lower()
-    for key in sorted(ASSESSMENT_TYPES, key=len, reverse=True):
-        if lower.startswith(key):
-            return ASSESSMENT_TYPES[key]
-    return None
-
-
-def read_csv_assessment(file_bytes):
-    text = file_bytes.decode('utf-8-sig')
-    reader = csv.reader(io.StringIO(text))
-    headers = None
-    rows = []
-    skip = {'date', 'points', 'range'}
-    for row in reader:
-        if headers is None:
-            headers = row
-            continue
-        if row and row[0].strip().lower() in skip:
-            continue
-        rows.append(row)
-    return headers, rows
-
-
-def parse_columns(headers):
-    parsed, ns = [], []
-    parsed_indices = set()
-    for i, h in enumerate(headers):
-        m = COLUMN_RE.match(h.strip())
-        if m:
-            term, week, lesson, year, label = m.groups()
-            atype = detect_atype(label)
-            is_prog = label.strip().lower().startswith('progressive')
-            cat = 'progressive' if is_prog else ('standard' if atype else 'ambiguous')
-            parsed.append({
-                'original': h.strip(), 'index': i,
-                'term': int(term), 'week': int(week),
-                'lesson': int(lesson), 'year': year.strip(),
-                'label': label.strip(), 'atype': atype,
-                'category': cat,
-            })
-            parsed_indices.add(i)
-    for i, h in enumerate(headers):
-        if i not in parsed_indices and h.strip().lower() not in META_COLS:
-            ns.append({'original': h.strip(), 'index': i, 'label': h.strip(), 'category': 'nonstandard'})
-    return parsed, ns
+    return ss.fix_name(word)
 
 
 # ── Routes ───────────────────────────────────────────────────────────────────
@@ -201,156 +138,510 @@ def student_picker():
     return render_template('student_picker.html')
 
 
-# ── Assessment Generator ─────────────────────────────────────────────────────
+# ── Legacy Assessment / PEACE routes → Score Sheet ───────────────────────────
 @app.route('/assessment-generator')
 def assessment_generator():
-    return render_template('assessment.html')
+    return redirect(url_for('score_sheet_upload'), code=302)
+
+
+@app.route('/peace-sheet', methods=['GET', 'POST'])
+@app.route('/peace-sheet/mapping')
+@app.route('/peace-sheet/preview', methods=['POST'])
+@app.route('/peace-sheet/download', methods=['POST'])
+def peace_legacy_redirect():
+    return redirect(url_for('score_sheet_upload'), code=302)
 
 
 @app.route('/parse', methods=['POST'])
-def parse_file():
-    if 'file' not in request.files:
-        return jsonify({'error': 'No file provided'}), 400
-    f = request.files['file']
-    if not f.filename.lower().endswith('.csv'):
-        return jsonify({'error': 'Please upload a CSV file'}), 400
+@app.route('/generate', methods=['POST'])
+def assessment_legacy_api():
+    return jsonify({
+        'error': 'This endpoint has moved. Use the Classroom Score Sheet module at /score-sheet.'
+    }), 410
+
+
+# ── Classroom Score Sheet (merged PEACE + ISMS) ──────────────────────────────
+@app.route('/score-sheet', methods=['GET', 'POST'])
+def score_sheet_upload():
+    if request.method == 'POST':
+        if 'csv_file' not in request.files:
+            flash('No file part in the request.', 'error')
+            return redirect(url_for('score_sheet_upload'))
+
+        file = request.files['csv_file']
+        if file.filename == '':
+            flash('No file selected.', 'error')
+            return redirect(url_for('score_sheet_upload'))
+
+        if not file.filename.lower().endswith('.csv'):
+            flash('Only .csv files are accepted.', 'error')
+            return redirect(url_for('score_sheet_upload'))
+
+        try:
+            parsed = ss.parse_classroom_csv(file.read())
+        except ValueError as e:
+            flash(str(e), 'error')
+            return redirect(url_for('score_sheet_upload'))
+
+        ss.clear_ss_session(session)
+        session['ss_assessments'] = parsed['assessments']
+        session['ss_students'] = parsed['students']
+        session['ss_student_count'] = parsed['student_count']
+        session['ss_detected_term'] = parsed['detected_term']
+        session['ss_detected_year'] = parsed['detected_year']
+        session['ss_filename'] = file.filename
+        session['ss_inferred_class'] = parsed.get('inferred_class', '')
+        session['ss_inferred_subject'] = parsed.get('inferred_subject', '')
+
+        return redirect(url_for('score_sheet_mapping'))
+
+    return render_template('score_sheet_upload.html')
+
+
+@app.route('/score-sheet/mapping', methods=['GET', 'POST'])
+def score_sheet_mapping():
+    if not session.get('ss_students'):
+        flash('Please upload a file first.', 'error')
+        return redirect(url_for('score_sheet_upload'))
+
+    assessments = session.get('ss_assessments', [])
+    student_count = session.get('ss_student_count', 0)
+    detected_term = session.get('ss_detected_term')
+    detected_year = session.get('ss_detected_year', '')
+    filename = session.get('ss_filename', '')
+
+    term_years = sorted({
+        (a['term'], a.get('year_code', ''))
+        for a in assessments if a.get('year_code')
+    })
+    all_years = sorted({ty[1] for ty in term_years if ty[1]})
+    all_terms = sorted({ty[0] for ty in term_years})
+
+    # Prefer title-row inference from Classroom Marks; fall back to filename
+    name_parts = os.path.splitext(filename)[0].split('_')
+    inferred_subject_id = f"{name_parts[0]}-{name_parts[1]}" if len(name_parts) >= 2 else ''
+    inferred_class = (
+        session.get('ss_inferred_class')
+        or (name_parts[2] if len(name_parts) >= 3 else '')
+    )
+    inferred_subject = session.get('ss_inferred_subject', '')
+
+    if request.method == 'POST':
+        meta = {
+            'class_name': request.form.get('class_name', '').strip(),
+            'academic_year': request.form.get('academic_year', '').strip(),
+            'term': request.form.get('term', '').strip(),
+            'subject': request.form.get('subject', '').strip(),
+            'subject_id': request.form.get('subject_id', '').strip(),
+            'class_size': student_count,
+        }
+
+        mapping_dict = {}
+        for key, value in request.form.items():
+            if key.startswith('map_') and value:
+                mapping_dict[key[4:]] = value
+
+        # ISMS overrides from conflict resolution (JSON field)
+        overrides_raw = request.form.get('isms_overrides_json', '{}')
+        try:
+            isms_overrides = json.loads(overrides_raw) if overrides_raw else {}
+        except json.JSONDecodeError:
+            isms_overrides = {}
+
+        errors = []
+        for field in ('class_name', 'academic_year', 'term', 'subject'):
+            if not meta[field]:
+                errors.append(f'"{field.replace("_", " ").title()}" is required.')
+        if not meta['subject_id']:
+            errors.append('"Subject ID" is required for ISMS weekly exports.')
+        if not mapping_dict:
+            errors.append('Please map at least one assessment to a PEACE slot.')
+        if errors:
+            for e in errors:
+                flash(e, 'error')
+            return redirect(url_for('score_sheet_mapping'))
+
+        session['ss_mapping'] = mapping_dict
+        session['ss_isms_overrides'] = isms_overrides
+        session['ss_metadata'] = meta
+        return redirect(url_for('score_sheet_export'))
+
+    return render_template(
+        'score_sheet_mapping.html',
+        assessments=assessments,
+        student_count=student_count,
+        main_sections=ss.PS_MAIN_SECTIONS,
+        prog_sections=ss.PS_PROG_SECTIONS,
+        detected_term=detected_term,
+        detected_year=detected_year,
+        term_years=term_years,
+        all_years=all_years,
+        all_terms=all_terms,
+        inferred_class=inferred_class,
+        inferred_subject=inferred_subject,
+        inferred_subject_id=inferred_subject_id,
+        section_to_isms=ss.SECTION_TO_ISMS,
+        slot_key_to_section=ss.SLOT_KEY_TO_SECTION,
+        all_types=ss.ALL_TYPES,
+    )
+
+
+@app.route('/score-sheet/export')
+def score_sheet_export():
+    if not session.get('ss_mapping') or not session.get('ss_students'):
+        flash('Please complete mapping first.', 'error')
+        return redirect(url_for('score_sheet_upload'))
+
+    meta = session.get('ss_metadata', {})
+    mapping_dict = session.get('ss_mapping', {})
+    assessments = session.get('ss_assessments', [])
+    students = session.get('ss_students', [])
+    isms_overrides = session.get('ss_isms_overrides', {})
+
+    peace_rows = ss.build_peace_rows(students, assessments, mapping_dict, meta)
+    peace_filename = (
+        f"{meta.get('class_name', 'CLASS')} PEACE SHEET "
+        f"{meta.get('academic_year', '')} {meta.get('term', '')}.csv"
+    )
+
+    column_map = ss.build_isms_column_map(assessments, mapping_dict, isms_overrides)
+    weeks = sorted({int(cm['output_week']) for cm in column_map})
+    plan = session.get('ss_peace_plan')
+
+    return render_template(
+        'score_sheet_export.html',
+        rows=peace_rows,
+        columns=ss.PS_HEADER_ROW,
+        filename=peace_filename,
+        meta=meta,
+        mapping_dict=mapping_dict,
+        student_count=session.get('ss_student_count', 0),
+        preview_count=len(students),
+        isms_weeks=weeks,
+        mapped_count=len(mapping_dict),
+        peace_links=peace_links.load_links(),
+        selected_peace_sid=session.get('ss_peace_sid', ''),
+        peace_plan=plan,
+        peace_plan_rows=peace_official.plan_summary_rows(plan) if plan else [],
+        cdp_ready=peace_fetch.cdp_available(),
+    )
+
+
+@app.route('/score-sheet/download/peace', methods=['POST'])
+def score_sheet_download_peace():
+    if not session.get('ss_mapping') or not session.get('ss_students'):
+        flash('Session expired. Please upload again.', 'error')
+        return redirect(url_for('score_sheet_upload'))
+
+    meta = session.get('ss_metadata', {})
+    mapping_dict = session.get('ss_mapping', {})
+    assessments = session.get('ss_assessments', [])
+    students = session.get('ss_students', [])
+
+    csv_bytes, filename = ss.peace_csv_bytes(students, assessments, mapping_dict, meta)
+    return send_file(
+        io.BytesIO(csv_bytes),
+        mimetype='text/csv',
+        as_attachment=True,
+        download_name=filename,
+    )
+
+
+@app.route('/score-sheet/download/isms', methods=['POST'])
+def score_sheet_download_isms():
+    if not session.get('ss_mapping') or not session.get('ss_students'):
+        flash('Session expired. Please upload again.', 'error')
+        return redirect(url_for('score_sheet_upload'))
+
+    meta = session.get('ss_metadata', {})
+    mapping_dict = session.get('ss_mapping', {})
+    assessments = session.get('ss_assessments', [])
+    students = session.get('ss_students', [])
+    isms_overrides = session.get('ss_isms_overrides', {})
+
+    weeks_raw = request.form.get('weeks', '')
+    if weeks_raw:
+        try:
+            weeks = [int(w) for w in weeks_raw.split(',') if w.strip()]
+        except ValueError:
+            weeks = None
+    else:
+        weeks = None
 
     try:
-        headers, rows = read_csv_assessment(f.read())
+        column_map = ss.build_isms_column_map(assessments, mapping_dict, isms_overrides)
+        generated = ss.generate_isms_weekly(
+            students,
+            column_map,
+            class_name=meta.get('class_name', ''),
+            subject_id=meta.get('subject_id', ''),
+            weeks=weeks,
+        )
+    except ValueError as e:
+        flash(str(e), 'error')
+        return redirect(url_for('score_sheet_export'))
+
+    if len(generated) == 1:
+        g = generated[0]
+        return send_file(
+            io.BytesIO(g['content'].encode('utf-8-sig')),
+            mimetype='text/csv',
+            as_attachment=True,
+            download_name=g['filename'],
+        )
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for g in generated:
+            zf.writestr(g['filename'], g['content'].encode('utf-8-sig'))
+    zip_buf.seek(0)
+    return send_file(
+        zip_buf,
+        mimetype='application/zip',
+        as_attachment=True,
+        download_name='weekly_assessments.zip',
+    )
+
+
+@app.route('/score-sheet/download/both', methods=['POST'])
+def score_sheet_download_both():
+    if not session.get('ss_mapping') or not session.get('ss_students'):
+        flash('Session expired. Please upload again.', 'error')
+        return redirect(url_for('score_sheet_upload'))
+
+    meta = session.get('ss_metadata', {})
+    mapping_dict = session.get('ss_mapping', {})
+    assessments = session.get('ss_assessments', [])
+    students = session.get('ss_students', [])
+    isms_overrides = session.get('ss_isms_overrides', {})
+
+    weeks_raw = request.form.get('weeks', '')
+    if weeks_raw:
+        try:
+            weeks = [int(w) for w in weeks_raw.split(',') if w.strip()]
+        except ValueError:
+            weeks = None
+    else:
+        weeks = None
+
+    peace_bytes, peace_name = ss.peace_csv_bytes(
+        students, assessments, mapping_dict, meta
+    )
+    try:
+        column_map = ss.build_isms_column_map(assessments, mapping_dict, isms_overrides)
+        generated = ss.generate_isms_weekly(
+            students,
+            column_map,
+            class_name=meta.get('class_name', ''),
+            subject_id=meta.get('subject_id', ''),
+            weeks=weeks,
+        )
+    except ValueError as e:
+        flash(str(e), 'error')
+        return redirect(url_for('score_sheet_export'))
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(peace_name, peace_bytes)
+        for g in generated:
+            zf.writestr(g['filename'], g['content'].encode('utf-8-sig'))
+    zip_buf.seek(0)
+    return send_file(
+        zip_buf,
+        mimetype='application/zip',
+        as_attachment=True,
+        download_name='score_sheet_exports.zip',
+    )
+
+
+def _require_score_session():
+    if not session.get('ss_mapping') or not session.get('ss_students'):
+        raise ValueError('Session expired. Please upload again.')
+
+
+def _build_plan_from_xlsx(xlsx_bytes: bytes) -> dict:
+    formula_wb, formula_sheet, cached_sheet, _cached_wb = peace_official.load_peace_pair(xlsx_bytes)
+    info = peace_official.read_peace_roster(formula_sheet, cached_sheet)
+    plan = peace_official.build_write_plan(
+        info,
+        session.get('ss_students', []),
+        session.get('ss_assessments', []),
+        session.get('ss_mapping', {}),
+        ss.SLOT_KEY_TO_SECTION,
+        session.get('ss_metadata', {}),
+    )
+    peace_official.fill_previous_values(formula_sheet, plan, cached_sheet)
+    old_key = session.get('ss_peace_xlsx_key')
+    if old_key:
+        _peace_blob_store.pop(old_key, None)
+    blob_key = str(uuid.uuid4())
+    _peace_blob_store[blob_key] = xlsx_bytes
+    session['ss_peace_xlsx_key'] = blob_key
+    session['ss_peace_plan'] = plan
+    # Keep formula workbook path only via bytes; callers reload on apply.
+    _ = formula_wb
+    return plan
+
+
+@app.route('/score-sheet/peace-links', methods=['POST'])
+def score_sheet_peace_links():
+    try:
+        _require_score_session()
+        action = request.form.get('action', 'register')
+        if action == 'register':
+            sid = peace_links.register(
+                request.form.get('sheet_url', ''),
+                request.form.get('sheet_name', ''),
+            )
+            session['ss_peace_sid'] = sid
+            flash(
+                'PEACE link saved and selected. Next: Open in browser & sign in, '
+                'or upload a Microsoft Excel export and Preview.',
+                'success',
+            )
+        elif action == 'remove':
+            peace_links.remove(request.form.get('sheet_id', ''))
+            session.pop('ss_peace_sid', None)
+            flash('PEACE link removed.', 'success')
+        elif action == 'select':
+            sid = request.form.get('sheet_id', '')
+            if sid not in peace_links.load_links():
+                raise ValueError('Select a saved PEACE Sheet first.')
+            session['ss_peace_sid'] = sid
+            label = peace_links.load_links()[sid].get('label') or sid[-8:]
+            flash(
+                f'Selected “{label}”. Next: Open in browser (sign in if prompted), '
+                'then Fetch — or upload the Excel export and Preview.',
+                'success',
+            )
+        else:
+            raise ValueError('Unknown link action.')
     except Exception as e:
-        return jsonify({'error': str(e)}), 400
-
-    parsed_cols, ns_cols = parse_columns(headers)
-    if not parsed_cols and not ns_cols:
-        return jsonify({'error': 'No assessment columns detected'}), 400
-
-    file_key = str(uuid.uuid4())
-    _store[file_key] = (headers, rows)
-
-    email_idx = next((i for i, h in enumerate(headers) if 'email' in h.lower()), None)
-    sur_idx = next((i for i, h in enumerate(headers) if h.strip().lower() in ('surname', 'last name')), 0)
-    fn_idx  = next((i for i, h in enumerate(headers) if h.strip().lower() in ('first name', 'firstname')), 1)
-
-    preview_idx = [sur_idx, fn_idx]
-    all_cols_for_preview = parsed_cols + ns_cols
-    for c in all_cols_for_preview:
-        if c['index'] not in preview_idx:
-            preview_idx.append(c['index'])
-
-    col_cat_map = {}
-    for c in parsed_cols: col_cat_map[c['index']] = c['category']
-    for c in ns_cols:      col_cat_map[c['index']] = 'nonstandard'
-    col_cat_map[sur_idx] = col_cat_map[fn_idx] = 'meta'
-
-    preview_headers = [headers[i].strip() for i in preview_idx]
-    preview_cats    = [col_cat_map.get(i, 'meta') for i in preview_idx]
-    preview_rows    = []
-    for row in rows:
-        if not any(c.strip() for c in row):
-            continue
-        preview_rows.append([row[i].strip() if i < len(row) else '' for i in preview_idx])
-
-    name_parts = os.path.splitext(f.filename)[0].split('_')
-    inferred_subject = f"{name_parts[0]}-{name_parts[1]}" if len(name_parts) >= 2 else ''
-    inferred_class   = name_parts[2] if len(name_parts) >= 3 else ''
-
-    return jsonify({
-        'file_key': file_key, 'filename': f.filename,
-        'student_count': len(preview_rows), 'column_count': len(parsed_cols),
-        'standard_columns':    [c for c in parsed_cols if c['category'] == 'standard'],
-        'progressive_columns': [c for c in parsed_cols if c['category'] == 'progressive'],
-        'ambiguous_columns':   [c for c in parsed_cols if c['category'] == 'ambiguous'],
-        'nonstandard_columns': ns_cols,
-        'preview': {'headers': preview_headers, 'rows': preview_rows, 'cats': preview_cats},
-        'years': sorted({c['year'] for c in parsed_cols}),
-        'terms': sorted({c['term'] for c in parsed_cols}),
-        'weeks': sorted({c['week'] for c in parsed_cols}),
-        'class_name': inferred_class, 'subject_id': inferred_subject,
-    })
+        flash(str(e), 'error')
+    return redirect(url_for('score_sheet_export'))
 
 
-@app.route('/generate', methods=['POST'])
-def generate():
-    data = request.json
-    file_key = data.get('file_key')
-    if file_key not in _store:
-        return jsonify({'error': 'Session expired. Please re-upload.'}), 400
+@app.route('/score-sheet/peace-open', methods=['POST'])
+def score_sheet_peace_open():
+    """Launch/focus the debugging browser on the selected PEACE Sheet."""
+    try:
+        _require_score_session()
+        sid = request.form.get('sheet_id') or session.get('ss_peace_sid')
+        if not sid or sid not in peace_links.load_links():
+            raise ValueError('Select a saved PEACE Sheet first.')
+        session['ss_peace_sid'] = sid
+        result = peace_fetch.open_peace_sheet(sid)
+        flash(result.get('message') or 'Debugging browser opened.', 'success')
+    except Exception as e:
+        flash(str(e), 'error')
+    return redirect(url_for('score_sheet_export'))
 
-    headers, rows = _store[file_key]
-    class_name  = data.get('class_name', '')
-    subject_id  = data.get('subject_id', '')
-    target_weeks = [int(w) for w in data.get('weeks', [])]
-    column_map   = data.get('column_map', [])
 
-    if not target_weeks:
-        return jsonify({'error': 'No weeks selected'}), 400
+@app.route('/score-sheet/peace-plan', methods=['POST'])
+def score_sheet_peace_plan():
+    """Build a write plan from uploaded PEACE xlsx or browser fetch."""
+    try:
+        _require_score_session()
+        source = request.form.get('source', 'upload')
+        xlsx_bytes = None
 
-    email_idx = next((i for i, h in enumerate(headers) if 'email' in h.lower()), None)
-    sur_idx   = next((i for i, h in enumerate(headers) if h.strip().lower() in ('surname', 'last name')), 0)
-    fn_idx    = next((i for i, h in enumerate(headers) if h.strip().lower() in ('first name', 'firstname')), 1)
+        if source == 'upload':
+            f = request.files.get('peace_file')
+            if not f or not f.filename.lower().endswith('.xlsx'):
+                raise ValueError('Upload the original PEACE Sheet as Microsoft Excel (.xlsx).')
+            xlsx_bytes = f.read()
+        elif source == 'fetch':
+            sid = request.form.get('sheet_id') or session.get('ss_peace_sid')
+            if not sid:
+                raise ValueError('Select a saved PEACE Sheet first.')
+            session['ss_peace_sid'] = sid
+            xlsx_bytes = peace_fetch.fetch_peace_xlsx(sid)
+        else:
+            raise ValueError('Choose upload or fetch.')
 
-    week_type_map = defaultdict(lambda: defaultdict(list))
-    for cm in column_map:
-        if cm.get('action') == 'skip':
-            continue
-        week_type_map[int(cm['output_week'])][cm['output_type']].append(cm)
+        if not xlsx_bytes:
+            raise ValueError('No PEACE workbook data received.')
 
-    generated = []
-    for week in target_weeks:
-        type_cols = week_type_map.get(week, {})
-        output_rows = []
+        plan = _build_plan_from_xlsx(xlsx_bytes)
+        if plan['errors']:
+            flash(
+                'Plan built with blocking issues: ' + '; '.join(plan['errors'][:3]),
+                'error',
+            )
+        elif not plan['writable']:
+            if not plan.get('matched_students'):
+                flash(
+                    'No Classroom students matched the PEACE roster. '
+                    'IDs are taken from Classroom column C '
+                    '(e.g. 12207-074@gcihs.edu.gh → 12207-074) and must match PEACE Student ID, '
+                    'or surname + first name must match.',
+                    'error',
+                )
+            elif not plan.get('column_plans'):
+                flash(
+                    'Students matched, but no mapped assessments could be assigned to PEACE columns.',
+                    'error',
+                )
+            else:
+                flash('No writable mappings against this PEACE sheet.', 'error')
+        else:
+            extra = ''
+            if plan.get('warnings'):
+                extra = ' Note: ' + plan['warnings'][0]
+            flash(
+                f"Preview ready: {plan['matched_students']} students matched, "
+                f"{len(plan['column_plans'])} assessment column(s) planned. "
+                f'Review the diff, then apply.{extra}',
+                'success',
+            )
+    except Exception as e:
+        flash(str(e), 'error')
+    return redirect(url_for('score_sheet_export'))
 
-        for row in rows:
-            if not any(c.strip() for c in row):
-                continue
-            admission_no = ''
-            if email_idx is not None and email_idx < len(row):
-                email = row[email_idx].strip()
-                admission_no = email.split('@')[0] if '@' in email else email
 
-            surname   = row[sur_idx].strip() if sur_idx < len(row) else ''
-            firstname = row[fn_idx].strip()  if fn_idx  < len(row) else ''
-            student_name = f"{' '.join(fix_name(w) for w in surname.split())} {firstname}".strip()
+@app.route('/score-sheet/peace-apply', methods=['POST'])
+def score_sheet_peace_apply():
+    """Apply the planned writes and download the populated official PEACE xlsx."""
+    try:
+        _require_score_session()
+        plan = session.get('ss_peace_plan')
+        blob_key = session.get('ss_peace_xlsx_key')
+        if not plan or not blob_key or blob_key not in _peace_blob_store:
+            raise ValueError('Build a PEACE populate preview first.')
+        if not plan.get('writable'):
+            raise ValueError('Plan is not writable. Fix errors and rebuild the preview.')
 
-            out = {'AdmissionNo': admission_no, 'StudentName': student_name,
-                   'Class': class_name, 'SubjectID': subject_id}
+        confirm = (request.form.get('confirm_phrase') or '').strip().upper()
+        if confirm != 'POPULATE PEACE':
+            raise ValueError('Type POPULATE PEACE to confirm writing scores into the sheet workbook.')
 
-            for atype in ALL_TYPES:
-                cms = type_cols.get(atype, [])
-                if not cms:
-                    out[atype] = ''
-                    continue
-                conflict_action = cms[0].get('conflict_action', 'first')
-                if conflict_action == 'sum':
-                    total = 0
-                    for cm in cms:
-                        raw = row[cm['source_index']].strip() if cm['source_index'] < len(row) else ''
-                        try: total += float(raw) if raw else 0
-                        except ValueError: pass
-                    out[atype] = str(int(total))
-                else:
-                    raw = row[cms[0]['source_index']].strip() if cms[0]['source_index'] < len(row) else ''
-                    try: out[atype] = str(int(float(raw))) if raw else '0'
-                    except ValueError: out[atype] = '0'
+        xlsx_bytes = _peace_blob_store[blob_key]
+        workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes, data_only=False)
+        out = peace_official.apply_write_plan(workbook, sheet, plan)
+        meta = session.get('ss_metadata', {})
+        filename = (
+            f"{meta.get('class_name', 'CLASS')} PEACE populated "
+            f"{meta.get('academic_year', '')} {meta.get('term', '')}.xlsx"
+        ).strip()
+        return send_file(
+            io.BytesIO(out),
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            as_attachment=True,
+            download_name=filename,
+        )
+    except Exception as e:
+        flash(str(e), 'error')
+        return redirect(url_for('score_sheet_export'))
 
-            for b in BEHAVIOURAL_COLS:
-                out[b] = '1'
-            output_rows.append(out)
 
-        output_rows.sort(key=lambda r: r['StudentName'].lower())
-
-        buf = io.StringIO()
-        w = csv.DictWriter(buf, fieldnames=OUTPUT_COLUMNS)
-        w.writeheader()
-        w.writerows(output_rows)
-
-        base = subject_id.replace('-', '_')
-        filename = f"{base}_{class_name}_Week_{week}.csv"
-        dl_key = str(uuid.uuid4())
-        _dl_store[dl_key] = (buf.getvalue(), filename)
-        generated.append({'key': dl_key, 'filename': filename, 'students': len(output_rows), 'week': week})
-
-    return jsonify({'files': generated})
+@app.route('/score-sheet/done', methods=['POST'])
+def score_sheet_done():
+    key = session.get('ss_peace_xlsx_key')
+    if key:
+        _peace_blob_store.pop(key, None)
+    ss.clear_ss_session(session)
+    flash('Score sheet session cleared.', 'success')
+    return redirect(url_for('score_sheet_upload'))
 
 
 @app.route('/download/<key>')
@@ -359,32 +650,17 @@ def download(key):
     if not result:
         return 'Not found', 404
     content, filename = result
-    buf = io.BytesIO(content.encode('utf-8-sig'))
+    if isinstance(content, bytes):
+        buf = io.BytesIO(content)
+    else:
+        buf = io.BytesIO(content.encode('utf-8-sig'))
     return send_file(buf, mimetype='text/csv', as_attachment=True, download_name=filename)
-
-
-@app.route('/download-zip', methods=['POST'])
-def download_zip():
-    keys = request.json.get('keys', [])
-    if not keys:
-        return 'No keys provided', 400
-    zip_buf = io.BytesIO()
-    with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as zf:
-        for key in keys:
-            result = _dl_store.get(key)
-            if result:
-                content, filename = result
-                zf.writestr(filename, content.encode('utf-8-sig'))
-    zip_buf.seek(0)
-    return send_file(zip_buf, mimetype='application/zip', as_attachment=True, download_name='weekly_assessments.zip')
 
 
 # ── PDF Extractor ────────────────────────────────────────────────────────────
 ALLOWED_FORMATS = {'markdown', 'json', 'html', 'text'}
 FORMAT_EXT = {'markdown': '.md', 'json': '.json', 'html': '.html', 'text': '.txt'}
 
-# Persistent extraction storage: key -> { 'out_dir': str, 'main_file': str,
-#   'content': str, 'filename': str, 'format': str, 'images': list, 'image_dir': str|None }
 _extraction_store = {}
 
 
@@ -413,7 +689,6 @@ def extract_pdf():
 
     tmp_dir = tempfile.mkdtemp()
     try:
-        # Save uploaded PDF
         safe_name = os.path.basename(f.filename)
         pdf_path = os.path.join(tmp_dir, safe_name)
         f.save(pdf_path)
@@ -421,7 +696,6 @@ def extract_pdf():
         out_dir = os.path.join(tmp_dir, 'output')
         os.makedirs(out_dir)
 
-        # Extract with external images (files on disk)
         opendataloader_pdf.convert(
             input_path=[pdf_path],
             output_dir=out_dir,
@@ -430,7 +704,6 @@ def extract_pdf():
             quiet=True,
         )
 
-        # Find the main output file
         ext = FORMAT_EXT[out_format]
         output_files = glob.glob(os.path.join(out_dir, '**', f'*{ext}'), recursive=True)
         if not output_files:
@@ -441,7 +714,6 @@ def extract_pdf():
         with open(main_file, 'r', encoding='utf-8') as fh:
             content = fh.read()
 
-        # Discover extracted images
         image_files = []
         image_dir_name = None
         for d in sorted(Path(out_dir).rglob('*')):
@@ -451,7 +723,6 @@ def extract_pdf():
                 if image_dir_name is None:
                     image_dir_name = str(d.parent.relative_to(out_dir))
 
-        # Build a session key and persist the output
         extraction_key = str(uuid.uuid4())
         stem = os.path.splitext(safe_name)[0]
         dl_filename = f"{stem}{ext}"
@@ -467,10 +738,8 @@ def extract_pdf():
             'image_dir': image_dir_name,
         }
 
-        # Also store main file in _dl_store for single-file download
         _dl_store[extraction_key] = (content, dl_filename)
 
-        # Build preview content: rewrite image paths to point at our serve route
         preview_content = content
         if image_files:
             for img_rel in image_files:
@@ -494,7 +763,6 @@ def extract_pdf():
 
 @app.route('/extraction-image/<key>/<path:img_path>')
 def serve_extraction_image(key, img_path):
-    """Serve an extracted image from the temp output directory."""
     entry = _extraction_store.get(key)
     if not entry:
         return 'Not found', 404
@@ -511,7 +779,6 @@ def serve_extraction_image(key, img_path):
 
 @app.route('/download-extraction-zip/<key>')
 def download_extraction_zip(key):
-    """Download all extraction output (main file + images) as a ZIP."""
     entry = _extraction_store.get(key)
     if not entry:
         return 'Not found', 404
@@ -533,424 +800,9 @@ def download_extraction_zip(key):
 
 @app.route('/cleanup-extraction/<key>', methods=['POST'])
 def cleanup_extraction(key):
-    """Clean up temp files for a completed extraction."""
     _cleanup_extraction(key)
     return jsonify({'ok': True})
 
-
-# ── PEACE Sheet Generator ────────────────────────────────────────────────────
-
-PS_MAIN_SECTIONS = ['Homework', 'Classwork', 'Class Test', 'Project']
-PS_PROG_SECTIONS = ['MCQ', 'Essay', 'Mixed', 'Oral/Practical']
-
-
-def _ps_build_slots():
-    slots = []
-    for sec in PS_MAIN_SECTIONS:
-        for i in range(1, 11):
-            slots.append({'section': sec, 'slot': str(i), 'is_total': False,
-                          'key': f"{sec.lower().replace(' ', '')}_{i}"})
-        slots.append({'section': sec, 'slot': 'Total', 'is_total': True,
-                      'key': f"{sec.lower().replace(' ', '')}_total"})
-    for sec in PS_PROG_SECTIONS:
-        for i in range(1, 3):
-            slots.append({'section': sec, 'slot': str(i), 'is_total': False,
-                          'key': f"{sec.lower().replace('/', '')}_{i}"})
-    return slots
-
-
-PS_SLOTS = _ps_build_slots()
-PS_TOTAL_COLS = 4 + len(PS_SLOTS)   # 56
-
-
-def _ps_build_header_row():
-    headers = ["S/N", "Student ID", "Surname", "First & Other Names"]
-    for s in PS_SLOTS:
-        if s['is_total']:
-            headers.append(f"{s['section']} Total")
-        else:
-            headers.append(f"{s['section']} {s['slot']}")
-    return headers
-
-
-PS_HEADER_ROW = _ps_build_header_row()
-
-
-def _ps_parse_assessment_column(col_name):
-    """Parse "T.W.L.YY/YY - Type Name" column headers."""
-    if ' - ' not in str(col_name):
-        return None
-    code, _ = str(col_name).split(' - ', 1)
-    parts = code.split('.')
-    if len(parts) < 2:
-        return None
-    try:
-        term = int(parts[0])
-        week = int(parts[1])
-    except (ValueError, IndexError):
-        return None
-    year_raw = parts[3].strip() if len(parts) >= 4 else ''
-    year_code = ''
-    if '/' in year_raw:
-        a, b = year_raw.split('/', 1)
-        a, b = a.strip(), b.strip()
-        year_code = f"20{a}_{b}" if len(a) == 2 else f"{a}_{b}"
-    return {'term': term, 'week': week, 'code': code, 'year_code': year_code}
-
-
-@app.route('/peace-sheet', methods=['GET', 'POST'])
-def peace_upload():
-    if request.method == 'POST':
-        if 'csv_file' not in request.files:
-            flash('No file part in the request.', 'error')
-            return redirect(url_for('peace_upload'))
-
-        file = request.files['csv_file']
-        if file.filename == '':
-            flash('No file selected.', 'error')
-            return redirect(url_for('peace_upload'))
-
-        if not file.filename.lower().endswith('.csv'):
-            flash('Only .csv files are accepted.', 'error')
-            return redirect(url_for('peace_upload'))
-
-        try:
-            raw = pd.read_csv(io.BytesIO(file.read()), header=None, dtype=str)
-        except Exception as e:
-            flash(f'Could not read CSV: {e}', 'error')
-            return redirect(url_for('peace_upload'))
-
-        if len(raw) < 4:
-            flash('CSV must have at least 4 rows (headers, dates, points, 1+ students).', 'error')
-            return redirect(url_for('peace_upload'))
-
-        headers    = raw.iloc[0].tolist()
-        points_row = raw.iloc[2].tolist()
-
-        student_df = raw.iloc[3:].copy()
-        # Deduplicate column names (e.g. when a Google Classroom export has two
-        # columns with the same heading) so to_json(orient='records') doesn't fail.
-        seen: dict[str, int] = {}
-        unique_headers = []
-        for h in headers:
-            key = str(h) if pd.notna(h) else ''
-            if key in seen:
-                seen[key] += 1
-                unique_headers.append(f"{key}.{seen[key]}")
-            else:
-                seen[key] = 0
-                unique_headers.append(key)
-        student_df.columns = unique_headers
-        # Keep headers in sync with the deduplicated names for downstream logic.
-        headers = unique_headers
-        student_df = student_df.reset_index(drop=True)
-
-        required = ['Surname', 'First Name', 'Email Address']
-        for col in required:
-            if col not in headers:
-                flash(f'Missing required column: "{col}"', 'error')
-                return redirect(url_for('peace_upload'))
-
-        base_cols = required
-        assessment_cols = [c for c in headers if c not in base_cols and pd.notna(c) and str(c).strip()]
-
-        assessments_list = []
-        for col in assessment_cols:
-            meta = _ps_parse_assessment_column(col)
-            if meta is None:
-                continue
-            col_idx = headers.index(col)
-            pts_raw = points_row[col_idx] if col_idx < len(points_row) else ''
-            try:
-                pts = float(pts_raw) if pts_raw and str(pts_raw).strip() not in ('', 'nan') else 0.0
-            except (ValueError, TypeError):
-                pts = 0.0
-            assessments_list.append({
-                'id':              str(uuid.uuid4()),
-                'display':         col,
-                'original_header': col,
-                'points':          pts,
-                'week':            meta['week'],
-                'term':            meta['term'],
-                'year_code':       meta.get('year_code', ''),
-                'input_col':       col,
-            })
-
-        if not assessments_list:
-            flash('No valid assessment columns found (expected format: "T.W.L.YY/YY - Type Name").', 'error')
-            return redirect(url_for('peace_upload'))
-
-        ty_counts = Counter(
-            (a['term'], a['year_code']) for a in assessments_list if a.get('year_code')
-        )
-        if ty_counts:
-            dominant_term, dominant_year = ty_counts.most_common(1)[0][0]
-        else:
-            dominant_term = assessments_list[0]['term'] if assessments_list else 1
-            dominant_year = ''
-
-        session['ps_assessments']     = assessments_list
-        session['ps_student_df_json'] = student_df.to_json(orient='records')
-        session['ps_student_count']   = len(student_df)
-        session['ps_detected_term']   = dominant_term
-        session['ps_detected_year']   = dominant_year
-
-        return redirect(url_for('peace_mapping'))
-
-    return render_template('peace_upload.html')
-
-
-@app.route('/peace-sheet/mapping')
-def peace_mapping():
-    if not session.get('ps_student_df_json'):
-        flash('Please upload a file first.', 'error')
-        return redirect(url_for('peace_upload'))
-
-    assessments   = session.get('ps_assessments', [])
-    student_count = session.get('ps_student_count', 0)
-    detected_term = session.get('ps_detected_term')
-    detected_year = session.get('ps_detected_year', '')
-
-    term_years = sorted({
-        (a['term'], a.get('year_code', ''))
-        for a in assessments if a.get('year_code')
-    })
-    all_years = sorted({ty[1] for ty in term_years if ty[1]})
-    all_terms = sorted({ty[0] for ty in term_years})
-
-    return render_template(
-        'peace_mapping.html',
-        assessments=assessments,
-        student_count=student_count,
-        main_sections=PS_MAIN_SECTIONS,
-        prog_sections=PS_PROG_SECTIONS,
-        detected_term=detected_term,
-        detected_year=detected_year,
-        term_years=term_years,
-        all_years=all_years,
-        all_terms=all_terms,
-    )
-
-
-@app.route('/peace-sheet/preview', methods=['POST'])
-def peace_preview():
-    if not session.get('ps_student_df_json'):
-        flash('Session expired. Please upload again.', 'error')
-        return redirect(url_for('peace_upload'))
-
-    meta = {
-        'class_name':    request.form.get('class_name', '').strip(),
-        'academic_year': request.form.get('academic_year', '').strip(),
-        'term':          request.form.get('term', '').strip(),
-        'subject':       request.form.get('subject', '').strip(),
-        'class_size':    session.get('ps_student_count', 0),
-    }
-
-    mapping_dict = {}
-    for key, value in request.form.items():
-        if key.startswith('map_') and value:
-            mapping_dict[key[4:]] = value
-
-    session['ps_mapping']  = mapping_dict
-    session['ps_metadata'] = meta
-
-    errors = []
-    for field in ('class_name', 'academic_year', 'term', 'subject'):
-        if not meta[field]:
-            errors.append(f'"{field.replace("_", " ").title()}" is required.')
-    if not mapping_dict:
-        errors.append('Please map at least one assessment.')
-    if errors:
-        for e in errors:
-            flash(e, 'error')
-        return redirect(url_for('peace_mapping'))
-
-    assessments_list = session.get('ps_assessments', [])
-    assess_map       = {a['id']: a for a in assessments_list}
-    student_df       = pd.DataFrame(json.loads(session['ps_student_df_json']))
-    student_df       = student_df.fillna('').astype(str)
-
-    def _empty_row():
-        return [''] * PS_TOTAL_COLS
-
-    r0 = _empty_row()
-    r0[0] = 'Class';          r0[1] = meta['class_name']
-    r0[2] = 'Academic Year';  r0[3] = meta['academic_year']
-    r0[4] = 'Term';           r0[5] = meta['term']
-    r0[6] = 'Class Size';     r0[7] = str(meta['class_size'])
-    r0[8] = 'Subject';        r0[9] = meta['subject']
-
-    r_tag  = _empty_row(); r_tag[0]  = 'Assignment Tag'
-    r_week = _empty_row(); r_week[0] = 'Week of Entry in ISMS'
-    r_mark = _empty_row(); r_mark[0] = 'Total Mark for Assessment [Den]'
-
-    for pos, slot in enumerate(PS_SLOTS):
-        col_i = 4 + pos
-        if slot['is_total']:
-            r_tag[col_i] = 'Section Total'
-            continue
-        aid = mapping_dict.get(slot['key'])
-        if aid and aid in assess_map:
-            a = assess_map[aid]
-            r_tag[col_i]  = a['original_header']
-            r_week[col_i] = str(a['week'])
-            r_mark[col_i] = str(a['points'])
-
-    rows = [r0, r_tag, r_week, r_mark, PS_HEADER_ROW[:]]
-
-    for s_idx, student in student_df.iterrows():
-        row = _empty_row()
-        row[0] = str(s_idx + 1)
-        email = str(student.get('Email Address', ''))
-        row[1] = email.split('@')[0] if '@' in email else email
-        row[2] = str(student.get('Surname', ''))
-        row[3] = str(student.get('First Name', ''))
-
-        for pos, slot in enumerate(PS_SLOTS):
-            col_i = 4 + pos
-            if slot['is_total']:
-                sec = slot['section']
-                total = 0.0
-                had_score = False
-                for sub_slot in PS_SLOTS:
-                    if sub_slot['section'] == sec and not sub_slot['is_total']:
-                        sub_aid = mapping_dict.get(sub_slot['key'])
-                        if sub_aid and sub_aid in assess_map:
-                            orig = assess_map[sub_aid]['input_col']
-                            val  = student.get(orig, '')
-                            try:
-                                total += float(val)
-                                had_score = True
-                            except (ValueError, TypeError):
-                                pass
-                row[col_i] = f"{total:.2f}" if had_score else ''
-            else:
-                aid = mapping_dict.get(slot['key'])
-                if aid and aid in assess_map:
-                    orig = assess_map[aid]['input_col']
-                    val  = student.get(orig, '')
-                    row[col_i] = '' if (val is None or str(val).strip() in ('', 'nan', 'None')) else str(val)
-
-        rows.append(row)
-
-    filename = (
-        f"{meta['class_name']} PEACE SHEET "
-        f"{meta['academic_year']} {meta['term']}.csv"
-    )
-
-    return render_template(
-        'peace_preview.html',
-        rows=rows,
-        columns=PS_HEADER_ROW,
-        filename=filename,
-        meta=meta,
-        mapping_dict=mapping_dict,
-        student_count=session.get('ps_student_count', 0),
-        preview_count=len(student_df),
-    )
-
-
-@app.route('/peace-sheet/download', methods=['POST'])
-def peace_download():
-    if not session.get('ps_student_df_json'):
-        flash('Session expired. Please upload again.', 'error')
-        return redirect(url_for('peace_upload'))
-
-    mapping_dict     = session.get('ps_mapping', {})
-    meta             = session.get('ps_metadata', {})
-    assessments_list = session.get('ps_assessments', [])
-    assess_map       = {a['id']: a for a in assessments_list}
-    student_df       = pd.DataFrame(json.loads(session['ps_student_df_json']))
-    student_df       = student_df.fillna('').astype(str)
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-
-    def _empty_row():
-        return [''] * PS_TOTAL_COLS
-
-    r0 = _empty_row()
-    r0[0] = 'Class';          r0[1] = meta.get('class_name', '')
-    r0[2] = 'Academic Year';  r0[3] = meta.get('academic_year', '')
-    r0[4] = 'Term';           r0[5] = meta.get('term', '')
-    r0[6] = 'Class Size';     r0[7] = str(meta.get('class_size', len(student_df)))
-    r0[8] = 'Subject';        r0[9] = meta.get('subject', '')
-    writer.writerow(r0)
-
-    r_tag  = _empty_row(); r_tag[0]  = 'Assignment Tag'
-    r_week = _empty_row(); r_week[0] = 'Week of Entry in ISMS'
-    r_mark = _empty_row(); r_mark[0] = 'Total Mark for Assessment [Den]'
-
-    for pos, slot in enumerate(PS_SLOTS):
-        col_i = 4 + pos
-        if slot['is_total']:
-            r_tag[col_i] = 'Section Total'
-            continue
-        aid = mapping_dict.get(slot['key'])
-        if aid and aid in assess_map:
-            a = assess_map[aid]
-            r_tag[col_i]  = a['original_header']
-            r_week[col_i] = str(a['week'])
-            r_mark[col_i] = str(a['points'])
-
-    writer.writerow(r_tag)
-    writer.writerow(r_week)
-    writer.writerow(r_mark)
-    writer.writerow(PS_HEADER_ROW)
-
-    for s_idx, student in student_df.iterrows():
-        row = _empty_row()
-        row[0] = str(s_idx + 1)
-        email = str(student.get('Email Address', ''))
-        row[1] = email.split('@')[0] if '@' in email else email
-        row[2] = str(student.get('Surname', ''))
-        row[3] = str(student.get('First Name', ''))
-
-        for pos, slot in enumerate(PS_SLOTS):
-            col_i = 4 + pos
-            if slot['is_total']:
-                sec = slot['section']
-                total = 0.0
-                had_score = False
-                for sub_slot in PS_SLOTS:
-                    if sub_slot['section'] == sec and not sub_slot['is_total']:
-                        sub_aid = mapping_dict.get(sub_slot['key'])
-                        if sub_aid and sub_aid in assess_map:
-                            orig = assess_map[sub_aid]['input_col']
-                            val  = student.get(orig, '')
-                            try:
-                                total += float(val)
-                                had_score = True
-                            except (ValueError, TypeError):
-                                pass
-                row[col_i] = f"{total:.2f}" if had_score else ''
-            else:
-                aid = mapping_dict.get(slot['key'])
-                if aid and aid in assess_map:
-                    orig = assess_map[aid]['input_col']
-                    val  = student.get(orig, '')
-                    row[col_i] = '' if (val is None or str(val).strip() in ('', 'nan', 'None')) else str(val)
-
-        writer.writerow(row)
-
-    csv_bytes = output.getvalue().encode('utf-8-sig')
-
-    # Clear only peacesheet session keys
-    for key in ('ps_assessments', 'ps_student_df_json', 'ps_student_count',
-                'ps_detected_term', 'ps_detected_year', 'ps_mapping', 'ps_metadata'):
-        session.pop(key, None)
-
-    filename = (
-        f"{meta.get('class_name', 'CLASS')} PEACE SHEET "
-        f"{meta.get('academic_year', '')} {meta.get('term', '')}.csv"
-    )
-
-    return send_file(
-        io.BytesIO(csv_bytes),
-        mimetype='text/csv',
-        as_attachment=True,
-        download_name=filename,
-    )
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))

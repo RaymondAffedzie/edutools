@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Classroom Score Sheet — EduTools</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+    <style>
+        .upload-wrap { max-width: 900px; margin: 0 auto; padding: 0 40px 80px; }
+        .stepper { display: flex; align-items: center; gap: 0; margin-bottom: 40px; }
+        .step { display: flex; align-items: center; gap: 10px; flex: 1; }
+        .step-bubble {
+            width: 36px; height: 36px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-family: var(--font-head); font-size: 13px; font-weight: 700;
+            flex-shrink: 0; border: 2px solid var(--border);
+            color: var(--text-dim); background: var(--glass);
+        }
+        .step.active .step-bubble {
+            background: linear-gradient(135deg, #10b981, #059669);
+            border-color: transparent; color: white;
+            box-shadow: 0 0 16px rgba(16, 185, 129, 0.4);
+        }
+        .step-label { font-size: 13px; font-weight: 600; color: var(--text-dim); white-space: nowrap; }
+        .step.active .step-label { color: var(--text); }
+        .step-connector { flex: 1; height: 1px; background: var(--border); margin: 0 8px; }
+        .upload-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+        @media (max-width: 680px) { .upload-cols { grid-template-columns: 1fr; } }
+        .ps-card {
+            background: var(--glass); border: 1px solid var(--border);
+            border-radius: var(--radius-xl); padding: 28px;
+        }
+        .ps-card-title {
+            font-family: var(--font-head); font-size: 11px; font-weight: 700;
+            letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim);
+            margin-bottom: 20px; display: flex; align-items: center; gap: 8px;
+        }
+        .ps-card-title .material-icons-round { font-size: 16px; color: #10b981; }
+        .drop-zone {
+            border: 2px dashed rgba(16, 185, 129, 0.3); border-radius: var(--radius-md);
+            padding: 2.5rem 1.5rem; text-align: center;
+            background: rgba(16, 185, 129, 0.03); cursor: pointer; transition: all 0.25s;
+        }
+        .drop-zone.over { border-color: #10b981; background: rgba(16, 185, 129, 0.08); }
+        .drop-zone input[type="file"] { display: none; }
+        .drop-icon-wrap {
+            width: 64px; height: 64px; margin: 0 auto 16px;
+            background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.25);
+            border-radius: 50%; display: flex; align-items: center; justify-content: center;
+        }
+        .drop-icon-wrap .material-icons-round { font-size: 28px; color: #34d399; }
+        .drop-headline { font-size: 0.95rem; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+        .drop-link { color: #34d399; cursor: pointer; }
+        .drop-sub { font-size: 0.8rem; color: var(--text-dim); margin-top: 6px; }
+        .file-badge {
+            display: none; margin-top: 14px; padding: 0.55rem 1rem;
+            background: rgba(16, 185, 129, 0.1); color: #6ee7b7;
+            border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 8px;
+            font-size: 0.85rem; align-items: center; gap: 8px;
+        }
+        .ps-btn-primary {
+            display: flex; align-items: center; justify-content: center; gap: 8px;
+            width: 100%; margin-top: 16px; padding: 0.85rem 1.5rem;
+            font-size: 0.95rem; font-weight: 700; font-family: var(--font-body);
+            background: linear-gradient(135deg, #10b981, #059669); color: white;
+            border: none; border-radius: var(--radius-md); cursor: pointer;
+        }
+        .ps-btn-primary:disabled { opacity: 0.35; cursor: not-allowed; }
+        .ps-alert-error {
+            padding: 0.85rem 1rem; background: rgba(220, 38, 38, 0.1); color: #fca5a5;
+            border-radius: var(--radius-sm); margin-bottom: 20px; border-left: 4px solid #dc2626;
+            font-size: 0.9rem;
+        }
+        .ps-alert-success {
+            padding: 0.85rem 1rem; background: rgba(16, 185, 129, 0.1); color: #6ee7b7;
+            border-radius: var(--radius-sm); margin-bottom: 20px; border-left: 4px solid #10b981;
+            font-size: 0.9rem;
+        }
+        .hint-card {
+            background: var(--glass); border: 1px solid var(--border);
+            border-radius: var(--radius-xl); padding: 28px; height: 100%;
+        }
+        .hint-row {
+            display: flex; gap: 12px; padding: 10px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.04); align-items: flex-start;
+        }
+        .hint-row:last-of-type { border-bottom: none; }
+        .hint-num {
+            width: 24px; height: 24px; background: var(--glass-md); border: 1px solid var(--border);
+            border-radius: 6px; font-size: 11px; font-weight: 700; font-family: var(--font-head);
+            color: var(--text-muted); display: flex; align-items: center; justify-content: center;
+            flex-shrink: 0;
+        }
+        .hint-label { font-size: 0.82rem; font-weight: 600; color: var(--text); margin-bottom: 2px; }
+        .hint-example { font-size: 0.75rem; color: var(--text-dim); font-family: monospace; }
+        .format-code-block {
+            margin-top: 16px; padding: 12px 14px; background: rgba(0, 212, 255, 0.04);
+            border: 1px solid rgba(0, 212, 255, 0.15); border-radius: var(--radius-sm);
+            font-size: 0.78rem; color: var(--text-muted); line-height: 1.7;
+        }
+        .format-code-block code { color: var(--cyan); font-family: monospace; }
+        .export-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+        .export-pill {
+            font-size: 11px; padding: 4px 10px; border-radius: 20px;
+            background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.25); color: #34d399;
+        }
+        .spinner { display: none; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .spinner.active {
+            display: inline-block; width: 16px; height: 16px;
+            border: 2px solid rgba(255,255,255,0.3); border-top-color: white;
+            border-radius: 50%; animation: spin 0.7s linear infinite;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="bg-canvas" aria-hidden="true">
+        <div class="bg-orb"></div>
+        <div class="bg-orb"></div>
+        <div class="bg-orb"></div>
+    </div>
+
+    <nav class="island-nav" aria-label="Main navigation">
+        <div class="nav-logo"><span class="material-icons-round">school</span></div>
+        <div class="nav-divider"></div>
+        <a href="/" class="nav-item" data-tooltip="Home"><span class="material-icons-round">home</span></a>
+        <a href="/group-generator" class="nav-item" data-tooltip="Group Generator"><span class="material-icons-round">group_work</span></a>
+        <a href="/student-picker" class="nav-item" data-tooltip="Student Picker"><span class="material-icons-round">how_to_reg</span></a>
+        <a href="/score-sheet" class="nav-item active" data-tooltip="Score Sheet"><span class="material-icons-round">table_chart</span></a>
+        <a href="/pdf-extractor" class="nav-item" data-tooltip="PDF Extractor"><span class="material-icons-round">picture_as_pdf</span></a>
+    </nav>
+
+    <div class="page-wrap">
+        <div class="upload-wrap">
+            <div class="page-header" style="padding-left: 0; padding-right: 0;">
+                <div class="breadcrumb">
+                    <a href="/"><span class="material-icons-round">home</span> Home</a>
+                    <span class="material-icons-round">chevron_right</span>
+                    <span>Classroom Score Sheet</span>
+                </div>
+                <h1>Classroom <span style="background: linear-gradient(135deg, #10b981, #34d399); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;">Score Sheet</span></h1>
+                <p>Upload a Google Classroom gradebook once. Map assessments to PEACE slots, resolve ISMS week conflicts, then export both formats.</p>
+            </div>
+
+            <div class="stepper">
+                <div class="step active">
+                    <div class="step-bubble">1</div>
+                    <span class="step-label">Upload CSV</span>
+                </div>
+                <div class="step-connector"></div>
+                <div class="step">
+                    <div class="step-bubble">2</div>
+                    <span class="step-label">Map &amp; Resolve</span>
+                </div>
+                <div class="step-connector"></div>
+                <div class="step">
+                    <div class="step-bubble">3</div>
+                    <span class="step-label">Export</span>
+                </div>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+            {% for cat, msg in messages %}
+            <div class="{{ 'ps-alert-success' if cat == 'success' else 'ps-alert-error' }}">
+                <span class="material-icons-round" style="font-size:16px;vertical-align:-3px;margin-right:6px;">{{ 'check_circle' if cat == 'success' else 'warning' }}</span>{{ msg }}
+            </div>
+            {% endfor %}
+            {% endif %}
+            {% endwith %}
+
+            <div class="upload-cols">
+                <div class="ps-card">
+                    <div class="ps-card-title">
+                        <span class="material-icons-round">upload_file</span>
+                        Upload Classroom Scores
+                    </div>
+                    <form method="POST" enctype="multipart/form-data" id="upload-form"
+                        action="{{ url_for('score_sheet_upload') }}">
+                        <div class="drop-zone" id="drop-zone">
+                            <div class="drop-icon-wrap">
+                                <span class="material-icons-round">cloud_upload</span>
+                            </div>
+                            <label for="csv-file">
+                                <div class="drop-headline">
+                                    <span class="drop-link">Choose a file</span> or drag &amp; drop
+                                </div>
+                            </label>
+                            <div class="drop-sub">CSV only &middot; Max 16 MB</div>
+                            <input type="file" name="csv_file" id="csv-file" accept=".csv" required>
+                        </div>
+                        <div class="file-badge" id="file-badge">
+                            <span class="material-icons-round">check_circle</span>
+                            <span id="file-name-display"></span>
+                        </div>
+                        <button type="submit" class="ps-btn-primary" id="submit-btn" disabled>
+                            <span class="spinner" id="spinner"></span>
+                            <span class="material-icons-round" id="btn-icon">arrow_forward</span>
+                            <span id="btn-label">Upload &amp; Parse</span>
+                        </button>
+                    </form>
+                </div>
+
+                <div class="hint-card">
+                    <div class="ps-card-title">
+                        <span class="material-icons-round">info</span>
+                        Expected CSV Format
+                    </div>
+                    <div class="hint-row">
+                        <div class="hint-num">1</div>
+                        <div class="hint-content">
+                            <div class="hint-label">Subject / class title</div>
+                            <div class="hint-example">ICT (WW) - 11H1</div>
+                        </div>
+                    </div>
+                    <div class="hint-row">
+                        <div class="hint-num">2</div>
+                        <div class="hint-content">
+                            <div class="hint-label">Assessment codes from column E</div>
+                            <div class="hint-example">1.2.3.26/27 - CLASS WORK 1: …</div>
+                        </div>
+                    </div>
+                    <div class="hint-row">
+                        <div class="hint-num">3</div>
+                        <div class="hint-content">
+                            <div class="hint-label">Max points from column E</div>
+                            <div class="hint-example">100, 40, 20, …</div>
+                        </div>
+                    </div>
+                    <div class="hint-row">
+                        <div class="hint-num">4–5</div>
+                        <div class="hint-content">
+                            <div class="hint-label">Blank row, then class average</div>
+                            <div class="hint-example">Class average in column D</div>
+                        </div>
+                    </div>
+                    <div class="hint-row">
+                        <div class="hint-num">6+</div>
+                        <div class="hint-content">
+                            <div class="hint-label">Students (A–D + scores)</div>
+                            <div class="hint-example">Surname | Other names | Email/ID | Average | scores…</div>
+                        </div>
+                    </div>
+                    <div class="format-code-block">
+                        Assessment column pattern:<br>
+                        <code>T.W.L.YY/YY - Type Name</code><br>
+                        e.g. <code>1.2.3.26/27 - Homework 1</code>
+                    </div>
+                    <div class="export-pills">
+                        <span class="export-pill">PEACE sheet export</span>
+                        <span class="export-pill">ISMS weekly export</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('csv-file');
+        const dropZone  = document.getElementById('drop-zone');
+        const badge     = document.getElementById('file-badge');
+        const nameSpan  = document.getElementById('file-name-display');
+        const submitBtn = document.getElementById('submit-btn');
+        const spinner   = document.getElementById('spinner');
+        const btnIcon   = document.getElementById('btn-icon');
+        const btnLabel  = document.getElementById('btn-label');
+        const form      = document.getElementById('upload-form');
+
+        function showFile(name) {
+            nameSpan.textContent = name;
+            badge.style.display = 'flex';
+            submitBtn.disabled = false;
+        }
+
+        fileInput.addEventListener('change', () => {
+            if (fileInput.files.length) showFile(fileInput.files[0].name);
+        });
+
+        dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('over'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('over'));
+        dropZone.addEventListener('drop', e => {
+            e.preventDefault();
+            dropZone.classList.remove('over');
+            const file = e.dataTransfer.files[0];
+            if (file && file.name.endsWith('.csv')) {
+                const dt = new DataTransfer();
+                dt.items.add(file);
+                fileInput.files = dt.files;
+                showFile(file.name);
+            } else {
+                alert('Please drop a .csv file.');
+            }
+        });
+
+        form.addEventListener('submit', () => {
+            submitBtn.disabled = true;
+            spinner.classList.add('active');
+            btnIcon.style.display = 'none';
+            btnLabel.textContent = 'Parsing…';
+        });
+    </script>
+</body>
+</html>
