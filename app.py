@@ -8,6 +8,8 @@ import score_sheet as ss
 import peace_links
 import peace_official
 import peace_fetch
+import peace_registry
+from results_automation import results_bp
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'edutools-dev-secret-2026')
@@ -16,6 +18,10 @@ app.config['SESSION_TYPE'] = 'filesystem'
 app.config['SESSION_FILE_DIR'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'flask_session')
 os.makedirs(app.config['SESSION_FILE_DIR'], exist_ok=True)
 Session(app)
+
+# Stage B (PEACE → ISMS) lives in-process under /results
+app.register_blueprint(results_bp)
+MODULE_B_URL = os.environ.get('MODULE_B_URL', '/results').rstrip('/') or '/results'
 
 _dl_store = {}
 # Larger binary blobs (PEACE xlsx) kept outside the Flask session cookie/files.
@@ -31,6 +37,32 @@ def fix_name(word):
 @app.route('/')
 def index():
     return render_template('index.html')
+
+
+@app.route('/suite')
+def suite_home():
+    """Staff entry listing Stage A (Classroom→PEACE) and Stage B (PEACE→ISMS)."""
+    port = int(os.environ.get('PORT', '5000'))
+    return render_template(
+        'suite.html',
+        cdp_ready=peace_fetch.cdp_available(),
+        cdp_port=getattr(peace_fetch, 'DEBUG_PORT', 9222),
+        registry=peace_registry.registry_status(Path(__file__).resolve().parent),
+        module_a_port=port,
+        module_b_url=url_for('results.index'),
+    )
+
+
+@app.route('/suite/runbook')
+def suite_runbook():
+    runbook = Path(__file__).resolve().parent / 'RUNBOOK.md'
+    if not runbook.exists():
+        return 'Runbook not found.', 404
+    return (
+        runbook.read_text(encoding='utf-8'),
+        200,
+        {'Content-Type': 'text/markdown; charset=utf-8'},
+    )
 
 
 # ── Group Generator ──────────────────────────────────────────────────────────
@@ -324,6 +356,9 @@ def score_sheet_export():
         peace_plan=plan,
         peace_plan_rows=peace_official.plan_summary_rows(plan) if plan else [],
         cdp_ready=peace_fetch.cdp_available(),
+        handoff_ready=bool(session.get('ss_peace_applied')),
+        module_b_url=url_for('results.index'),
+        registry_path=str(peace_links.registry_path()),
     )
 
 
@@ -656,12 +691,18 @@ def score_sheet_peace_apply():
                 raise ValueError('Select a saved PEACE Sheet before pushing online.')
             # Cell-level writes only (week / denom / scores) — no Import/Replace ownership needed
             result = peace_fetch.push_peace_plan_cells(sid, plan)
-            flash(result.get('message') or 'Assessment cells written to PEACE.', 'success')
+            session['ss_peace_applied'] = True
+            flash(
+                (result.get('message') or 'Assessment cells written to PEACE.')
+                + ' Next: continue to Stage B (/results/) with the same PEACE sheet.',
+                'success',
+            )
             return redirect(url_for('score_sheet_export'))
 
         xlsx_bytes = _peace_blob_store[blob_key]
         workbook, sheet = peace_official.load_peace_workbook(xlsx_bytes, data_only=False)
         out = peace_official.apply_write_plan(workbook, sheet, plan)
+        session['ss_peace_applied'] = True
         return send_file(
             io.BytesIO(out),
             mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -845,4 +886,12 @@ def cleanup_extraction(key):
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
-    app.run(host='0.0.0.0', port=port, debug=False)
+    # Playwright sync CDP (Stage B fetch / live ISMS) is not safe under Flask's
+    # threaded request workers — matches the standalone GCIHS Module B server.
+    app.run(
+        host='127.0.0.1',
+        port=port,
+        debug=False,
+        threaded=False,
+        use_reloader=False,
+    )

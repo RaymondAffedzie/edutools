@@ -1,14 +1,18 @@
-"""Saved PEACE Google Sheet links for Classroom→PEACE automate mode."""
+"""Saved PEACE Google Sheet links for Classroom→PEACE automate mode.
+
+Uses the suite-wide shared registry (see peace_registry.py) so Module B sees
+the same saved links.
+"""
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import peace_registry
+
 BASE = Path(__file__).resolve().parent
-REGISTRY = BASE / 'my_peace_sheets.json'
 
 
 def sheet_id(url: str) -> str:
@@ -27,19 +31,16 @@ def link_for(sid: str) -> str:
     return f'https://docs.google.com/spreadsheets/d/{sid}/edit'
 
 
+def registry_path() -> Path:
+    return peace_registry.resolve_registry_path(BASE)
+
+
 def load_links() -> dict:
-    if not REGISTRY.exists():
-        return {}
-    data = json.loads(REGISTRY.read_text(encoding='utf-8'))
-    if not isinstance(data, dict):
-        raise ValueError('Saved links file is invalid.')
-    return data
+    return peace_registry.load_registry(BASE)
 
 
 def save_links(data: dict) -> None:
-    tmp = REGISTRY.with_suffix('.tmp')
-    tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
-    tmp.replace(REGISTRY)
+    peace_registry.save_registry(data, BASE)
 
 
 def clean_label(name: str) -> str:

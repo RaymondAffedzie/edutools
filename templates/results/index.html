@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102b46">
+  <title>PEACE → ISMS — EduTools</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='results/style.css') }}">
+  <script defer src="{{ url_for('static', filename='results/app.js') }}"></script>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="{{ url_for('results.index') }}">
+      <span class="brand-mark">G</span>
+      <span><strong>EduTools</strong><small>PEACE → ISMS</small></span>
+    </a>
+    <div class="side-label">WORKSPACE</div>
+    <a class="side-link active" href="{{ url_for('results.index') }}"><span class="side-icon">▦</span> Overview</a>
+    <a class="side-link" href="#workbook"><span class="side-icon">▤</span> Workbook analysis</a>
+    <a class="side-link" href="#weekly-results"><span class="side-icon">▥</span> Weekly results</a>
+    <div class="sidebar-bottom">
+      <div class="local-card"><span class="status-dot"></span><div><strong>Local application</strong><small>Running on this computer</small></div></div>
+      <small class="version">EduTools · Stage B (PEACE → ISMS)</small>
+    </div>
+  </aside>
+
+  <main class="main-area">
+    <header class="topbar">
+      <div><span class="breadcrumb">Workspace <b>/</b> Overview</span><h1>Results processing</h1></div>
+      <div class="topbar-right"><span class="secure-pill"><span class="status-dot"></span> Local &amp; secure</span><div class="avatar">GA</div></div>
+    </header>
+
+    <section class="welcome-row">
+      <div><p class="eyebrow">SCHOOL RESULTS WORKSPACE</p><h2>Welcome to your results workspace</h2><p class="muted">Prepare, inspect and organize weekly student results before processing them in the school system.</p></div>
+      <div class="welcome-icon" aria-hidden="true">▥</div>
+    </section>
+
+    <div class="notice info" style="margin-bottom:16px;">
+      <span class="notice-symbol">i</span>
+      <div>
+        <strong>Stage B — PEACE → ISMS</strong>
+        inside EduTools.
+        Finish <a href="{{ score_sheet_url }}" style="color:inherit;font-weight:700;">Classroom → PEACE</a>
+        first, then select the <em>same</em> saved PEACE sheet here.
+        <a href="{{ suite_url }}" style="color:inherit;font-weight:700;">Staff Suite</a>
+        · registry{% if registry_path %}: <code style="font-size:11px;">{{ registry_path }}</code>{% endif %}
+        · {{ registry_count }} saved link{{ 's' if registry_count != 1 else '' }}.
+        Do not upload Classroom CSVs on this stage.
+      </div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}<div class="flash-stack">{% for category, message in messages %}<div class="notice {{ category }}"><span class="notice-symbol">{% if category == 'error' %}⚠{% else %}✓{% endif %}</span>{{ message }}</div>{% endfor %}</div>{% endif %}
+    {% endwith %}
+
+    <section class="metrics-grid">
+      <article class="metric-card"><div class="metric-top"><span class="metric-icon blue">▤</span><span class="metric-caption">WORKBOOK</span></div><strong>{{ result.weeks|length if result else '—' }}</strong><span class="metric-label">Weeks with marks</span></article>
+      <article class="metric-card"><div class="metric-top"><span class="metric-icon purple">♙</span><span class="metric-caption">STUDENT RECORDS</span></div><strong>{{ result.total_students if result else '—' }}</strong><span class="metric-label">Student-week entries</span></article>
+      <article class="metric-card"><div class="metric-top"><span class="metric-icon green">✓</span><span class="metric-caption">VALIDATION</span></div><strong>{% if result %}{{ result.weeks|selectattr('errors')|list|length }}{% else %}—{% endif %}</strong><span class="metric-label">Weeks requiring attention</span></article>
+    </section>
+
+    <div class="content-grid">
+      <section class="panel connection-panel">
+        <div class="panel-heading"><div><span class="step-tag">STEP 01</span><h3>Connect to GCIHS ISMS</h3><p>Launch a dedicated browser session with Playwright remote debugging enabled.</p></div><span class="heading-icon">↗</span></div>
+        <form method="post" action="{{ url_for('results.open_school') }}" class="stack-form">
+          <label for="browser">Browser</label>
+          <select id="browser" name="browser" required style="width:100%;padding:12px;border:1px solid #d4dce5;border-radius:8px;background:white;color:#102b46;font:inherit">
+            {% for b in browsers %}
+            <option value="{{ b.id }}" {% if b.preferred %}selected{% endif %} {% if not b.selectable %}disabled{% endif %}>
+              {{ b.label }}{% if not b.installed %} (not installed){% elif not b.supported %} (not supported for automation){% elif b.preferred %} (preferred){% endif %}
+            </option>
+            {% endfor %}
+          </select>
+          <label for="login_url">School login URL</label>
+          <input id="login_url" type="url" name="login_url" value="https://isms.gcihs.edu.gh/ismsgcishs/index.php" required>
+          <button class="button button-secondary" type="submit">Launch debugging browser <span>↗</span></button>
+        </form>
+        <div class="helper-note"><span>i</span> The selected browser uses remote debugging on 127.0.0.1:9222 and must be launched from Step 01 so Playwright can see its tabs. If Fetch says there are no visible tabs, close that browser completely and Launch again. Edge, Chrome and Brave use Chromium CDP; Firefox uses its remote-debugging port. Safari cannot expose CDP for this workflow. Sign in manually; your school password is never collected by this application.</div>
+      </section>
+
+      <section class="panel upload-panel" id="workbook">
+        <div class="panel-heading"><div><span class="step-tag">STEP 02</span><h3>Connect to PEACE Sheet</h3><p>Save your own PEACE links. Class, subject, year and term are detected from the workbook.</p></div><span class="heading-icon">↑</span></div>
+        <form method="post" action="{{ url_for('results.peace_links') }}" class="stack-form">
+          <label for="sheet_name">PEACE Sheet name (optional)</label>
+          <input id="sheet_name" type="text" name="sheet_name" maxlength="100" placeholder="e.g. 12C – Information Technology">
+          <label for="sheet_url">Add a PEACE Sheet link</label>
+          <input id="sheet_url" type="url" name="sheet_url" placeholder="https://docs.google.com/spreadsheets/d/…/edit" required>
+          <button class="button button-secondary" type="submit" name="action" value="register">Save PEACE link +</button>
+        </form>
+        {% if peace_sources %}
+        <form method="post" action="{{ url_for('results.peace_links') }}" class="stack-form" style="margin-top:16px" id="peace-fetch-form">
+          <label for="sheet_id">My saved PEACE Sheets</label>
+          <select id="sheet_id" name="sheet_id" required style="width:100%;padding:12px;border:1px solid #d4dce5;border-radius:8px;background:white;color:#102b46;font:inherit">
+            {% for sid, item in peace_sources.items() %}<option value="{{ sid }}" {% if result and result.saved_sheet_id == sid %}selected{% endif %}>{{ item.label }}{% if item.custom_name and item.class_name %} · {{ item.class_name }} / {{ item.subject_id }}{% endif %}</option>{% endfor %}
+          </select>
+          <button class="button button-secondary" type="submit" name="action" value="open">Open in dedicated browser / Sign in <span>↗</span></button>
+          <button class="button button-primary" type="submit" name="action" value="fetch">Fetch and analyze PEACE Sheet <span>→</span></button>
+          <details><summary style="cursor:pointer;font-weight:600">Rename selected link</summary>
+            <div class="stack-form" style="margin-top:10px">
+              <label for="rename_name">New display name</label>
+              <input id="rename_name" name="rename_name" type="text" maxlength="100" placeholder="e.g. 12C – IT">
+              <button class="button button-secondary" type="submit" name="action" value="rename">Save new name</button>
+            </div>
+          </details>
+          <button class="button button-secondary" type="submit" name="action" value="remove" onclick="return confirm('Remove only this saved link?')">Remove selected link</button>
+        </form>
+        {% else %}<div class="helper-note"><span>i</span> No saved classes yet. Paste a link above or upload a PEACE download below.</div>{% endif %}
+        <div class="helper-note"><span>i</span> Fetch uses the normal Google Sheets File → Download menu in the dedicated browser session. Sign into Google there once. If downloading is not permitted, stop and contact IT; no access restrictions are bypassed.</div>
+        <details style="margin-top:18px" {% if not peace_sources %}open{% endif %}><summary style="cursor:pointer;font-weight:600">Manual PEACE upload (backup)</summary>
+        <form method="post" action="{{ url_for('results.peace_analyze') }}" class="stack-form" enctype="multipart/form-data">
+          <label for="peace-file">Original PEACE Sheet download (.xlsx)</label>
+          <input id="peace-file" type="file" name="peace_file" accept=".xlsx" required>
+          <button class="button button-primary" type="submit">Analyze PEACE download <span>→</span></button>
+        </form></details>
+        <details style="margin-top:18px"><summary style="cursor:pointer;font-weight:600">Excel workbook (original backup option)</summary>
+        <form method="post" enctype="multipart/form-data" class="stack-form" id="upload-form">
+          <label for="results_url">Results processing page URL</label>
+          <input id="results_url" type="url" name="results_url" value="https://isms.gcihs.edu.gh/ismsgcishs/processresultabridged.php" required>
+          <label class="drop-zone" for="workbook-file" id="drop-zone">
+            <span class="upload-symbol">↑</span><strong>Choose an Excel workbook</strong><span class="drop-help">Drag and drop your file here, or <b>browse files</b></span><small>Excel workbook · .xlsx · Maximum 20 MB</small>
+            <input id="workbook-file" type="file" name="workbook" accept=".xlsx" required>
+          </label>
+          <div class="selected-file" id="selected-file" hidden><span class="file-icon">XLS</span><span id="file-name"></span><button type="button" id="clear-file" aria-label="Remove selected file">×</button></div>
+          <button class="button button-primary" type="submit" id="analyze-button">Analyze workbook <span>→</span></button>
+        </form>
+        </details>
+      </section>
+    </div>
+
+    {% if result %}
+    <section class="panel analysis-panel" id="weekly-results">
+      <div class="section-heading"><div><span class="step-tag">STEP 03</span><h3>{{ "PEACE Sheet analysis" if result.source == "peace" else "Workbook analysis" }}</h3><p>Review the detected weeks and validation results before proceeding.</p></div><span class="file-chip">{{ result.filename }}</span></div>
+      <div class="analysis-meta"><div><small>RESULTS PAGE</small><span>{{ result.results_url }}</span></div><div><small>POPULATED WEEKS</small><span>{{ result.weeks|length }} detected</span></div><div><small>STUDENT ENTRIES</small><span>{{ result.total_students }} total</span></div></div>
+      {% if result.source == 'peace' %}
+      <div class="analysis-meta"><div><small>CLASS / SUBJECT</small><span>{{ result.class_name }} · {{ result.subject_id }}</span></div><div><small>ACADEMIC YEAR / TERM</small><span>{{ result.academic_year }} · Term {{ result.term }}</span></div><div><small>SUBJECT</small><span>{{ result.subject_name }}</span></div></div>
+      <div class="analysis-meta"><div><small>ACTIVE + MY STUDENTS</small><span>{{ result.eligible }} eligible</span></div><div><small>EXCLUDED</small><span>{{ result.excluded }} rows</span></div><div><small>ANALYZED AT</small><span>{{ result.fetched_at }}</span></div></div>
+      {% if result.issues %}<div class="important-note"><strong>Validation errors — source blocked</strong><ul>{% for issue in result.issues %}<li>{{ issue }}</li>{% endfor %}</ul></div>{% endif %}
+      {% if result.warnings %}<div class="important-note"><strong>Skipped assessments</strong><ul>{% for warning in result.warnings %}<li>{{ warning }}</li>{% endfor %}</ul></div>{% endif %}
+      <div class="table-title"><h4>Assessment mapping</h4><span>{{ result.record_count }} validated student-assessment scores</span></div>
+      <div class="table-wrap"><table><thead><tr><th>COLUMN</th><th>ASSESSMENT</th><th>WEEK TAG</th><th>MAXIMUM</th><th>ENTERED</th><th>BLANK</th><th>STATUS</th></tr></thead><tbody>
+      {% for a in result.assessments %}<tr><td>{{ a.column }}</td><td>{{ a.field }}</td><td>{{ a.week if a.week is not none else 'Missing' }}</td><td>{{ a.denominator if a.denominator is not none else 'Missing' }}</td><td>{{ a.entered }}</td><td>{{ a.blank }}</td><td>{{ a.state }}</td></tr>{% endfor %}</tbody></table></div>
+      <details style="margin:16px 0"><summary style="cursor:pointer;font-weight:600">View validated scores ({{ result.record_count }})</summary><div class="table-wrap"><table><thead><tr><th>WEEK</th><th>STUDENT ID</th><th>NAME</th><th>FIELD</th><th>MARK</th><th>MAX</th></tr></thead><tbody>{% for r in result.records %}<tr><td>{{ r.week }}</td><td>{{ r.student_id }}</td><td>{{ r.surname }} {{ r.other_names }}</td><td>{{ r.field }}</td><td>{{ r.score }}</td><td>{{ r.denominator }}</td></tr>{% endfor %}</tbody></table></div></details>
+      {% endif %}
+      {% if result.weeks %}
+      <div class="table-title"><h4>Weekly verification</h4><span>{{ result.weeks|length }} worksheet(s)</span></div>
+      <div class="table-wrap"><table><thead><tr><th>WEEK</th><th>ACTIVITY</th><th>CLASS / FORM</th><th>SUBJECT</th><th>STUDENTS</th><th>VALIDATION</th></tr></thead><tbody>
+      {% for w in result.weeks %}
+      <tr><td><span class="week-badge">{{ w.week }}</span></td><td>{{ w.activity or 'Missing' }}</td><td>{{ w.class_form or 'Missing' }}</td><td>{{ w.subject or 'Missing' }}</td><td>{{ w.students }}</td><td>{% if w.errors %}<span class="status-badge status-error">{{ w.errors|length }} issue(s)</span>{% else %}<span class="status-badge status-good">✓ Checks passed</span>{% endif %}</td></tr>
+      {% if w.errors %}<tr class="error-row"><td colspan="6"><ul>{% for e in w.errors[:12] %}<li>{{ e }}</li>{% endfor %}</ul></td></tr>{% endif %}
+      {% endfor %}
+      </tbody></table></div>
+      {% if result.generated_files %}
+      <div class="table-title csv-title"><div><h4>Prepared weekly CSV files</h4><p>Download the generated files if you need the separate import format.</p></div></div>
+      <div class="download-list">{% for item in result.generated_files %}<div class="download-item"><span class="file-icon">CSV</span><div class="download-info"><strong>{{ item.week }} · {{ item.activity }} · {{ item.class_form }}</strong><small>{{ item.subject }} · {{ item.students }} student records</small></div><a class="button button-download" href="{{ url_for('results.download_csv', folder=item.folder, filename=item.filename) }}">Download <span>↓</span></a></div>{% endfor %}</div>
+      {% endif %}
+      {% else %}<div class="empty-state">No populated weekly sheets were found in this workbook.</div>{% endif %}
+      {% if result.source == "peace" %}<div class="important-note"><strong>PEACE reconciliation — WLEP</strong><p>Live mode updates allocated scores and maximums, clears unallocated scores to 0, restores safe default maximums, and retains the original non-academic rule (1 in allocated weeks, 0 otherwise). Blank allocated scores and excluded students are protected. Audit mode does not fill or submit. Download a fresh PEACE copy before each run.</p></div>{% else %}
+      <div class="important-note"><strong>Before live processing</strong><p>Review every worksheet and resolve all validation issues. For every week, the automation selects Week, Activity, Class and Subject, clicks the ISMS Search button, waits for the results page to reload, and verifies the student records before entering marks. Blank academic marks for listed students are entered as 0; blank denominators are left unchanged. Each week is submitted once and searched again to verify saved values. It will never click Compute Grade or Delete.</p></div>
+      {% endif %}
+
+      <section class="automation-launch-card" id="live-automation">
+        <div class="section-heading"><div><span class="step-tag">STEP 04</span><h3>Run live ISMS automation</h3><p>Start the original Playwright workflow with the selected source.</p></div><span class="heading-icon">▶</span></div>
+        {% if result.source != "peace" %}<div class="important-note"><strong>Every run starts from Week1</strong><p>Previously submitted weeks are not skipped. The system rereads the current workbook and processes every populated week in sequence. Before entering marks, it must click Search and load the selected week's ISMS records. Blank academic marks for listed students are treated as 0. Blank denominators preserve the existing ISMS denominator. After each submission, it searches the same week again and verifies the saved values before continuing.</p></div>{% endif %}
+        <form method="post" action="{{ url_for('results.start_automation') }}" class="automation-form" onsubmit="return event.submitter && event.submitter.value === 'audit' ? true : confirm('Live reconciliation can reset unrelated scores to zero within the selected weeks. Confirm the class, term and fresh source before continuing.');">
+          {% if result.source == 'peace' %}
+          <div class="form-row"><div><label for="first_week">From week</label><input id="first_week" name="first_week" type="number" min="1" max="16" value="1" required></div><div><label for="last_week">To week (blank = all configured)</label><input id="last_week" name="last_week" type="number" min="1" max="16" placeholder="All configured weeks"></div></div>
+          <label><input type="checkbox" name="term_confirm" value="yes"> ISMS is on {{ result.academic_year }} Term {{ result.term }}, this is my assigned class and subject, and the PEACE snapshot is fresh. I approve the existing non-academic rule and denominator defaults.</label>
+          <button class="button button-secondary" type="submit" name="mode" value="audit">Run read-only audit <span>→</span></button>
+          {% endif %}
+          <div class="form-row">
+            <div><label for="authorization">Submission authorization</label><input id="authorization" name="authorization" type="text" placeholder="Type POPULATE AND SUBMIT" autocomplete="off"><small>Required for live submission only; leave blank for audit.</small></div>
+          </div>
+          <button class="button button-primary" type="submit" name="mode" value="live">{{ "Start PEACE automation" if result.source == "peace" else "Start from Week1" }} <span>→</span></button>
+        </form>
+        {% if result.source == "peace" %}<form method="post" action="{{ url_for('results.stop_automation') }}"><button type="submit" class="button button-secondary">Stop automation</button></form>{% endif %}
+        <div class="automation-monitor" id="automation-monitor" data-status-url="{{ url_for('results.automation_status') }}">
+          <div class="monitor-heading"><strong>Automation progress</strong><span id="automation-state" class="status-badge">Not started</span></div>
+          <p id="automation-message">Waiting for an automation run.</p>
+          <div class="progress-track"><div id="automation-progress" class="progress-fill" style="width:0%"></div></div>
+          <div class="monitor-meta"><span id="completed-weeks">Completed weeks: none</span><span id="run-timestamp"></span></div>
+          <div id="automation-events" class="automation-events" aria-live="polite"><span class="muted">Processing updates will appear here.</span></div>
+        </div>
+      </section>
+    </section>
+    {% else %}
+    <section class="panel empty-workspace"><div class="empty-illustration">▤</div><div><h3>Your source analysis will appear here</h3><p>Save a PEACE link and select <b>Fetch and analyze</b>, or upload a fresh PEACE download, or use the original Excel option to see detected weeks, student counts and validation issues.</p></div></section>
+    {% endif %}
+
+    <footer><span>EduTools · PEACE → ISMS</span><span>Runs locally on this computer · Your school password is not stored</span></footer>
+  </main>
+</div>
+<div class="loading-overlay" id="loading-overlay" hidden><div class="loading-card"><div class="spinner"></div><strong>Analyzing your workbook</strong><span>Please wait while we inspect the weekly sheets.</span></div></div>
+</body>
+</html>
