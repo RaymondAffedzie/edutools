@@ -176,6 +176,7 @@
         <div class="nav-logo"><span class="material-icons-round">school</span></div>
         <div class="nav-divider"></div>
         <a href="/" class="nav-item" data-tooltip="Home"><span class="material-icons-round">home</span></a>
+        <a href="/suite" class="nav-item" data-tooltip="Staff Suite"><span class="material-icons-round">hub</span></a>
         <a href="/group-generator" class="nav-item" data-tooltip="Group Generator"><span class="material-icons-round">group_work</span></a>
         <a href="/student-picker" class="nav-item" data-tooltip="Student Picker"><span class="material-icons-round">how_to_reg</span></a>
         <a href="/score-sheet" class="nav-item active" data-tooltip="Score Sheet"><span class="material-icons-round">table_chart</span></a>
@@ -341,7 +342,7 @@
                 <div class="auto-grid">
                     <div class="auto-card stack">
                         <h3><span class="material-icons-round">link</span> Saved PEACE links</h3>
-                        <p>Register the same Google Sheet link you use in Module B. Links are stored locally in <code>my_peace_sheets.json</code>.</p>
+                        <p>Register the same Google Sheet link you use in Module B. Links are stored in the <strong>shared</strong> suite registry (same file both apps read).</p>
                         <form method="POST" action="{{ url_for('score_sheet_peace_links') }}" class="stack">
                             <input type="hidden" name="action" value="register">
                             <div class="field-row">
@@ -573,6 +574,31 @@
                     </script>
                 </div>
                 {% endif %}
+
+                <div class="confirm-box stack" style="border-color:rgba(59,130,246,0.45);background:rgba(59,130,246,0.06);{% if not handoff_ready and not (peace_plan and peace_plan.writable) %}opacity:0.85;{% endif %}">
+                    <h3 style="margin:0;font-family:var(--font-head);font-size:15px;display:flex;align-items:center;gap:8px;">
+                        <span class="material-icons-round" style="color:#60a5fa;">sync_alt</span>
+                        Next: Module B (PEACE → ISMS)
+                    </h3>
+                    <p class="hint" style="margin:0;">
+                        {% if handoff_ready %}
+                        PEACE apply completed for this session. Continue in Module B with the <strong>same</strong> saved PEACE sheet
+                        (shared registry{% if registry_path %}: <code>{{ registry_path }}</code>{% endif %}).
+                        Audit first, then live ISMS only when approved.
+                        {% else %}
+                        When PEACE looks correct, open Module B and select the same saved PEACE link.
+                        Do not upload Classroom CSVs into Module B.
+                        {% endif %}
+                    </p>
+                    <div class="field-row">
+                        <a class="ps-btn ps-btn-blue" style="width:auto;text-decoration:none;" href="{{ module_b_url }}" target="_blank" rel="noopener">
+                            <span class="material-icons-round">open_in_new</span> Open Module B
+                        </a>
+                        <a class="ps-btn ps-btn-secondary" style="width:auto;text-decoration:none;" href="{{ url_for('suite_home') }}">
+                            <span class="material-icons-round">hub</span> Staff Suite home
+                        </a>
+                    </div>
+                </div>
                 {% endif %}
             </div>
 

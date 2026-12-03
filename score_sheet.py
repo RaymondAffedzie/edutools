@@ -716,6 +716,7 @@ SS_SESSION_KEYS = (
     'ss_peace_xlsx',
     'ss_peace_xlsx_key',
     'ss_peace_sid',
+    'ss_peace_applied',
 )
 
 
