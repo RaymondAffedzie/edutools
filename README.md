@@ -129,15 +129,19 @@ A legacy named-header sheet (`Surname`, `First Name`, `Email Address` on row 1) 
 app.py                  # Main Flask application
 score_sheet.py          # Shared Classroom parser + PEACE/ISMS exporters
 peace_official.py       # Official PEACE layout plan/apply (Module B–compatible)
-peace_links.py          # Saved PEACE Google Sheet registry
+peace_links.py          # Saved PEACE Google Sheet registry (shared suite path)
+peace_registry.py       # Shared Module A/B PEACE-link registry helpers
 peace_fetch.py          # Optional CDP Excel download of a registered sheet
 SUITE.md                # Dual-module Classroom / PEACE / ISMS workflow
+RUNBOOK.md              # End-to-end staff runbook
+START_SUITE.sh/.cmd     # Launch Module A (:5000) + Module B (:5001)
 requirements.txt        # Python dependencies
 static/
   css/
     style.css           # Global stylesheet
 templates/
   index.html            # Landing page
+  suite.html            # Staff Suite home (Module A + Module B)
   group_generator.html  # Group Generator UI
   student_picker.html   # Student Picker UI
   score_sheet_upload.html
