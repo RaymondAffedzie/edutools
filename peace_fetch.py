@@ -304,3 +304,110 @@ def fetch_peace_xlsx(sid: str) -> bytes:
             result['pw'].stop()
         except Exception:
             pass
+
+
+def push_peace_xlsx(sid: str, xlsx_bytes: bytes, filename: str = 'peace_populated.xlsx') -> dict:
+    """Import/Replace the populated official xlsx into the live PEACE Google Sheet via CDP.
+
+    Uses File → Import → Upload → Replace spreadsheet in the debugging browser.
+    """
+    try:
+        from playwright.sync_api import sync_playwright, Error, TimeoutError as PWTimeout
+    except ImportError as exc:
+        raise RuntimeError(
+            'Playwright is not installed. Download the populated xlsx and Import manually, '
+            'or run: pip install playwright && playwright install chromium.'
+        ) from exc
+
+    registered = load_links().get(sid)
+    if registered is None:
+        raise ValueError('Register a PEACE Sheet first.')
+    if not xlsx_bytes:
+        raise ValueError('No workbook data to upload.')
+
+    url = link_for(sid)
+    ensure_debug_browser(open_url=url)
+
+    with tempfile.TemporaryDirectory(prefix='peace_push_') as tmp:
+        target = Path(tmp) / (filename if filename.lower().endswith('.xlsx') else f'{filename}.xlsx')
+        target.write_bytes(xlsx_bytes)
+
+        pw = sync_playwright().start()
+        try:
+            if not cdp_available():
+                raise RuntimeError('Debugging browser is not reachable. Click Open in browser first.')
+            browser = pw.chromium.connect_over_cdp(CDP_URL, timeout=20000)
+            if not browser.contexts:
+                raise RuntimeError('No browser session found on the debugging port.')
+            context = browser.contexts[0]
+            page = _focus_sheet_page(context, sid, url)
+
+            host = urlsplit(page.url).hostname or ''
+            path = urlsplit(page.url).path or ''
+            if host != 'docs.google.com' or not path.startswith(f'/spreadsheets/d/{sid}/'):
+                try:
+                    page.bring_to_front()
+                except Exception:
+                    pass
+                raise RuntimeError(
+                    'Sign into Google in the debugging browser and open the PEACE Sheet, '
+                    'then try Apply & push online again.'
+                )
+
+            try:
+                page.get_by_role('menuitem', name='File', exact=True).click(timeout=15000)
+                page.get_by_role('menuitem', name=re.compile(r'^Import', re.I)).click(timeout=10000)
+                # Import dialog: Upload tab
+                upload_tab = page.get_by_role('tab', name=re.compile(r'^Upload', re.I))
+                if upload_tab.count():
+                    upload_tab.first.click(timeout=5000)
+                # Prefer a file input if present; else Browse + file chooser
+                file_input = page.locator('input[type="file"]')
+                if file_input.count():
+                    file_input.first.set_input_files(str(target))
+                else:
+                    with page.expect_file_chooser(timeout=15000) as pending:
+                        browse = page.get_by_role('button', name=re.compile(r'Browse', re.I))
+                        if browse.count():
+                            browse.first.click()
+                        else:
+                            page.get_by_text(re.compile(r'Browse', re.I)).first.click()
+                    pending.value.set_files(str(target))
+
+                # Import location: Replace spreadsheet / Replace current sheet
+                replace = page.get_by_text(re.compile(r'Replace spreadsheet', re.I))
+                if replace.count():
+                    replace.first.click(timeout=5000)
+                else:
+                    alt = page.get_by_text(re.compile(r'Replace current sheet', re.I))
+                    if alt.count():
+                        alt.first.click(timeout=5000)
+
+                import_btn = page.get_by_role(
+                    'button', name=re.compile(r'Import data|Import', re.I)
+                )
+                if not import_btn.count():
+                    raise RuntimeError('Could not find Import data button in Google Sheets.')
+                import_btn.last.click(timeout=10000)
+                # Allow Sheets to process the upload
+                page.wait_for_timeout(4000)
+            except (Error, PWTimeout) as exc:
+                raise RuntimeError(
+                    'Live Import/Replace into Google Sheets did not complete. '
+                    'Download the populated xlsx and use File → Import manually. '
+                    f'({exc})'
+                ) from exc
+
+            return {
+                'pushed': True,
+                'message': (
+                    'Populated workbook was sent to Google Sheets Import/Replace. '
+                    'Confirm the PEACE Sheet in the debugging browser shows the new scores, '
+                    'then continue in Module B.'
+                ),
+            }
+        finally:
+            try:
+                pw.stop()
+            except Exception:
+                pass

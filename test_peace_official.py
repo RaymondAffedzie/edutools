@@ -342,6 +342,66 @@ class PeaceOfficialTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             peace_links.sheet_id('https://example.com/not-a-sheet')
 
+    def test_normalize_academic_year_and_sheet_title(self):
+        self.assertEqual(po.normalize_academic_year('2026/27'), '2026/27')
+        self.assertEqual(po.normalize_academic_year('2026_27'), '2026/27')
+        self.assertEqual(po.normalize_academic_year('2026/2027'), '2026/2027')
+        self.assertEqual(po.official_sheet_title('2026/27', 1), 'Scoresheet 202627 Term 1')
+        self.assertEqual(po.term_number('Term 1'), 1)
+
+    def test_meta_mismatch_warnings(self):
+        warnings = po._meta_mismatch_warnings(
+            {'class_name': '11H1', 'term': 'Term 1', 'academic_year': '2026/27'},
+            {'class_name': '11H2', 'term': 2, 'academic_year': '2025/26'},
+        )
+        self.assertTrue(any('Class mismatch' in w for w in warnings))
+        self.assertTrue(any('Term mismatch' in w for w in warnings))
+        self.assertTrue(any('Academic year mismatch' in w for w in warnings))
+
+    def test_build_official_workbook_module_b_readable(self):
+        students = [
+            {
+                'Surname': 'Smith', 'First Name': 'Ann',
+                'Email Address': '12207-074@gcihs.edu.gh',
+                'Sex': 'F', 'HW1': '8', 'CW1': '7',
+            },
+            {
+                'Surname': 'Jones', 'First Name': 'Bob',
+                'Email Address': '12510-015@gcihs.edu.gh',
+                'Sex': 'M', 'HW1': '9', 'CW1': '6',
+            },
+        ]
+        assessments = [
+            {'id': 'a1', 'display': 'Homework 1', 'week': 3, 'points': 10, 'input_col': 'HW1'},
+            {'id': 'a2', 'display': 'Classwork 1', 'week': 3, 'points': 10, 'input_col': 'CW1'},
+        ]
+        meta = {
+            'class_name': '11H1',
+            'subject': 'Information and Communications Technology',
+            'subject_id': 'ICT-WW',
+            'academic_year': '2026/27',
+            'term': 'Term 1',
+        }
+        out, plan = po.build_official_workbook_bytes(
+            students, assessments,
+            {'homework_1': 'a1', 'classwork_1': 'a2'},
+            ss.SLOT_KEY_TO_SECTION, meta,
+        )
+        self.assertTrue(plan['writable'])
+        self.assertEqual(plan['matched_students'], 2)
+
+        # Module B must accept the generated workbook
+        import sys
+        sys.path.insert(0, '/agent/repos/GCIHS_Results_Automation_Staff')
+        import peace_connector as pc
+        result = pc.analyze_download(None, io.BytesIO(out))
+        self.assertEqual(result['class_name'], '11H1')
+        self.assertEqual(result['term'], 1)
+        self.assertEqual(result['eligible'], 2)
+        types = {(a['type'], a['week'], a['denominator']) for a in result['assessments']}
+        self.assertIn(('HW', 3, 10), types)
+        self.assertIn(('CW', 3, 10), types)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -243,11 +243,21 @@
                 <div class="section-label">Downloads</div>
                 <div class="export-grid">
                     <div class="export-card">
-                        <h3><span class="material-icons-round">table_chart</span> PEACE Sheet</h3>
+                        <h3><span class="material-icons-round">table_chart</span> PEACE Sheet (CSV)</h3>
                         <p>Simplified PEACE CSV from your component slot assignments (manual / archive path). Week-of-entry comes from Classroom headers.</p>
                         <form method="POST" action="{{ url_for('score_sheet_download_peace') }}">
                             <button type="submit" class="ps-btn ps-btn-primary">
-                                <span class="material-icons-round">download</span> Download PEACE
+                                <span class="material-icons-round">download</span> Download PEACE CSV
+                            </button>
+                        </form>
+                    </div>
+
+                    <div class="export-card">
+                        <h3><span class="material-icons-round">grid_on</span> Official PEACE (XLSX)</h3>
+                        <p>Full official scoresheet layout Module B can ingest via manual upload — no Google required. Student IDs from Classroom column C; HW/CW/CT/PW columns with week + denom.</p>
+                        <form method="POST" action="{{ url_for('score_sheet_download_peace_official') }}">
+                            <button type="submit" class="ps-btn ps-btn-blue">
+                                <span class="material-icons-round">download</span> Download official XLSX
                             </button>
                         </form>
                     </div>
@@ -269,7 +279,7 @@
                     </div>
 
                     <div class="export-card">
-                        <h3><span class="material-icons-round">folder_zip</span> Both (ZIP)</h3>
+                        <h3><span class="material-icons-round">folder_zip</span> CSV + ISMS (ZIP)</h3>
                         <p>Simplified PEACE CSV plus selected ISMS weekly files in one archive.</p>
                         <form method="POST" action="{{ url_for('score_sheet_download_both') }}" id="bothForm">
                             <input type="hidden" name="weeks" id="bothWeeks" value="{{ isms_weeks | join(',') }}">
@@ -513,20 +523,51 @@
                 {% if peace_plan.writable %}
                 <div class="confirm-box stack">
                     <p class="hint">
-                        <strong>Phase 1:</strong> Apply downloads a populated official <code>.xlsx</code> —
-                        it does <em>not</em> write live into Google Sheets.
-                        Next: open the same PEACE Google Sheet → File → Import → Upload →
-                        <strong>Replace current sheet</strong> (or Replace spreadsheet).
+                        Type <strong>POPULATE PEACE</strong>, then choose an apply path.
+                        <strong>Download</strong> saves the populated official <code>.xlsx</code> for manual Import.
+                        <strong>Push online</strong> uses the debugging browser (File → Import → Replace) on the selected PEACE link.
                         This module never opens ISMS.
                     </p>
-                    <form method="POST" action="{{ url_for('score_sheet_peace_apply') }}" class="field-row">
-                        <label style="flex:2;">Type <strong>POPULATE PEACE</strong> to confirm
-                            <input type="text" name="confirm_phrase" autocomplete="off" placeholder="POPULATE PEACE" required>
+                    <div class="field-row">
+                        <label style="flex:2;">Confirm phrase
+                            <input type="text" id="confirmPhraseShared" name="confirm_phrase" autocomplete="off" placeholder="POPULATE PEACE" required form="applyDownloadForm">
                         </label>
-                        <button type="submit" class="ps-btn ps-btn-primary" style="width:auto;align-self:flex-end;">
-                            <span class="material-icons-round">download</span> Apply &amp; download populated xlsx
-                        </button>
-                    </form>
+                    </div>
+                    <div class="field-row">
+                        <form method="POST" action="{{ url_for('score_sheet_peace_apply') }}" id="applyDownloadForm" style="margin:0">
+                            <input type="hidden" name="apply_mode" value="download">
+                            <input type="hidden" name="confirm_phrase" id="confirmPhraseDownload" value="">
+                            <button type="submit" class="ps-btn ps-btn-primary" style="width:auto">
+                                <span class="material-icons-round">download</span> Apply &amp; download xlsx
+                            </button>
+                        </form>
+                        <form method="POST" action="{{ url_for('score_sheet_peace_apply') }}" id="applyOnlineForm" style="margin:0">
+                            <input type="hidden" name="apply_mode" value="online">
+                            <input type="hidden" name="sheet_id" value="{{ selected_peace_sid }}">
+                            <input type="hidden" name="confirm_phrase" id="confirmPhraseOnline" value="">
+                            <button type="submit" class="ps-btn ps-btn-blue" style="width:auto" {% if not selected_peace_sid %}disabled title="Select a saved PEACE link first"{% endif %}>
+                                <span class="material-icons-round">cloud_upload</span> Apply &amp; push online
+                            </button>
+                        </form>
+                    </div>
+                    <script>
+                        (function () {
+                            const shared = document.getElementById('confirmPhraseShared');
+                            const sync = () => {
+                                document.getElementById('confirmPhraseDownload').value = shared.value;
+                                document.getElementById('confirmPhraseOnline').value = shared.value;
+                            };
+                            shared.addEventListener('input', sync);
+                            document.getElementById('applyDownloadForm').addEventListener('submit', sync);
+                            document.getElementById('applyOnlineForm').addEventListener('submit', (e) => {
+                                sync();
+                                if (!shared.value.trim()) {
+                                    e.preventDefault();
+                                    alert('Type POPULATE PEACE to confirm.');
+                                }
+                            });
+                        })();
+                    </script>
                 </div>
                 {% endif %}
                 {% endif %}

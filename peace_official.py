@@ -11,7 +11,7 @@ import math
 import re
 from typing import Any
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.formula import ArrayFormula
 
@@ -511,6 +511,7 @@ def build_write_plan(
             f'{name_matched} student(s) matched by surname + first name because '
             'Classroom email local-part did not equal PEACE Student ID.'
         )
+    warnings.extend(_meta_mismatch_warnings(meta, sheet_info))
     if roster and matches and not column_plans and not errors:
         errors.append(
             'No mapped assessments could be assigned to PEACE columns. '
@@ -595,3 +596,196 @@ def plan_summary_rows(plan: dict) -> list[dict]:
             'match_mode': cp.get('match_mode', ''),
         })
     return rows
+
+
+# ── Phase 2: official full-layout workbook from Classroom mapping ────────────
+
+KIND_ORDER = ['HW', 'CW', 'CT', 'PW', 'P-MCQ', 'P-ESS', 'P-MIX', 'P-PRAC']
+COLS_PER_KIND = 12  # enough free slots for a term without a live sheet
+
+
+def term_number(term) -> int | None:
+    if term in (1, 2, 3):
+        return int(term)
+    if isinstance(term, float) and term in (1.0, 2.0, 3.0):
+        return int(term)
+    m = re.search(r'([123])', str(term or ''))
+    return int(m.group(1)) if m else None
+
+
+def normalize_academic_year(year: str) -> str:
+    """Normalize to PEACE form accepted by Module B (e.g. 2026/27 or 2026/2027)."""
+    text = str(year or '').strip().replace('_', '/')
+    m = re.fullmatch(r'(20\d{2})\s*/\s*(\d{2}|20\d{2})', text)
+    if not m:
+        # Also accept 202627 glued
+        m2 = re.fullmatch(r'(20\d{2})(\d{2})', re.sub(r'[^0-9]', '', text))
+        if m2:
+            y1, y2 = m2.group(1), m2.group(2)
+            if int(y2) == (int(y1) + 1) % 100:
+                return f'{y1}/{y2}'
+        raise ValueError(
+            f'Academic year must look like 2026/27 or 2026/2027 (got {year!r}).'
+        )
+    y1, y2 = m.group(1), m.group(2)
+    short = int(y2) % 100
+    if short != (int(y1) + 1) % 100:
+        raise ValueError(f'Academic year years are not consecutive: {year!r}.')
+    return f'{y1}/{y2}' if len(y2) == 2 else f'{y1}/{y2}'
+
+
+def official_sheet_title(year: str, term: int) -> str:
+    year_n = normalize_academic_year(year)
+    m = re.fullmatch(r'(20\d{2})/(\d{2}|20\d{2})', year_n)
+    y1 = m.group(1)
+    y2 = f'{int(m.group(2)) % 100:02d}'
+    return f'Scoresheet {y1}{y2} Term {term}'
+
+
+def _meta_mismatch_warnings(meta: dict, sheet_info: dict) -> list[str]:
+    warnings = []
+    cls_m = str(meta.get('class_name') or '').strip()
+    cls_p = str(sheet_info.get('class_name') or '').strip()
+    if cls_m and cls_p and cls_m.casefold() != cls_p.casefold():
+        warnings.append(f'Class mismatch: Classroom “{cls_m}” vs PEACE “{cls_p}”.')
+
+    term_m = term_number(meta.get('term'))
+    term_p = sheet_info.get('term')
+    if term_m and term_p and term_m != term_p:
+        warnings.append(f'Term mismatch: Classroom Term {term_m} vs PEACE Term {term_p}.')
+
+    try:
+        year_m = normalize_academic_year(meta.get('academic_year') or '')
+    except ValueError:
+        year_m = ''
+    year_p = str(sheet_info.get('academic_year') or '').strip()
+    if year_m and year_p:
+        try:
+            year_p_n = normalize_academic_year(year_p)
+        except ValueError:
+            year_p_n = year_p
+        # Compare by start year + short end
+        def parts(y):
+            mm = re.fullmatch(r'(20\d{2})/(\d{2}|20\d{2})', y)
+            return (mm.group(1), f'{int(mm.group(2)) % 100:02d}') if mm else (y, '')
+        if parts(year_m) != parts(year_p_n):
+            warnings.append(
+                f'Academic year mismatch: Classroom “{meta.get("academic_year")}” '
+                f'vs PEACE “{year_p}”.'
+            )
+    return warnings
+
+
+def build_official_workbook_bytes(
+    students: list[dict],
+    assessments: list[dict],
+    mapping_dict: dict,
+    slot_key_to_section: dict,
+    meta: dict,
+) -> tuple[bytes, dict]:
+    """Build a Module-B-readable official PEACE scoresheet from Classroom mapping.
+
+    Returns (xlsx_bytes, plan). Does not require an existing PEACE Google Sheet.
+    """
+    term = term_number(meta.get('term'))
+    if term not in (1, 2, 3):
+        raise ValueError('Set Term to 1, 2, or 3 (or “Term 1”) before official export.')
+    year = normalize_academic_year(meta.get('academic_year') or '')
+    class_name = str(meta.get('class_name') or '').strip()
+    subject = str(meta.get('subject') or '').strip()
+    subject_id = str(meta.get('subject_id') or '').strip()
+    if not class_name or not subject or not subject_id:
+        raise ValueError('Class name, subject, and subject ID are required for official PEACE export.')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}', class_name):
+        raise ValueError(f'Class name is not PEACE-safe: {class_name!r}.')
+
+    # Collect Classroom students with resolvable IDs
+    roster_students = []
+    seen_ids = set()
+    for st in students:
+        sid = _student_id_from_email(str(st.get('Email Address', '')))
+        surname = str(st.get('Surname', '')).strip()
+        first = str(st.get('First Name', '')).strip()
+        if not sid or not surname:
+            continue
+        if sid in seen_ids:
+            continue
+        seen_ids.add(sid)
+        sex = str(st.get('Sex', '') or st.get('Gender', '') or '').strip().upper()[:1]
+        if sex not in ('M', 'F'):
+            sex = 'M'
+        roster_students.append({
+            'student_id': sid,
+            'surname': surname,
+            'other': first,
+            'sex': sex,
+            'classroom': st,
+        })
+    if not roster_students:
+        raise ValueError(
+            'No students with resolvable Student IDs for official PEACE export. '
+            'Column C must yield IDs like 12207-074.'
+        )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = official_sheet_title(year, term)
+
+    # Metadata block (Module B reads J1/J2/J4/J5)
+    labels = {
+        1: 'Class', 2: 'Subject', 3: 'Class Size', 4: 'Academic Year',
+        5: 'Term', 6: 'Teacher(s)',
+    }
+    for r, label in labels.items():
+        ws.cell(r, 9).value = label
+    ws.cell(1, 10).value = class_name
+    ws.cell(2, 10).value = subject
+    ws.cell(3, 10).value = len(roster_students)
+    ws.cell(4, 10).value = year
+    ws.cell(5, 10).value = term
+    ws.cell(6, 10).value = str(meta.get('teacher') or '').strip()
+
+    ws.cell(10, 10).value = 'Assignment Tag'
+    ws.cell(11, 10).value = 'Week of Entry in ISMS'
+    ws.cell(12, 10).value = 'Total Mark for Assessment       [Den]'
+
+    for c, h in enumerate(HEADERS, start=1):
+        ws.cell(HEADER_ROW, c).value = h
+
+    # Assessment kind blocks K…
+    col = FIRST_ASSESS_COL
+    for kind in KIND_ORDER:
+        for _ in range(COLS_PER_KIND):
+            if col > LAST_ASSESS_COL:
+                break
+            ws.cell(HEADER_ROW, col).value = kind
+            col += 1
+
+    for i, st in enumerate(roster_students):
+        r = STUDENT_START + i
+        ws.cell(r, 1).value = i + 1
+        ws.cell(r, 2).value = term
+        ws.cell(r, 3).value = subject_id
+        ws.cell(r, 4).value = class_name
+        ws.cell(r, 5).value = True
+        ws.cell(r, 6).value = 'Active'
+        ws.cell(r, 7).value = st['sex']
+        ws.cell(r, 8).value = st['student_id']
+        ws.cell(r, 9).value = st['surname']
+        ws.cell(r, 10).value = st['other']
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    skeleton = buf.getvalue()
+
+    formula_wb, formula_sheet, cached_sheet, _ = load_peace_pair(skeleton)
+    info = read_peace_roster(formula_sheet, cached_sheet)
+    plan = build_write_plan(
+        info, students, assessments, mapping_dict, slot_key_to_section, meta,
+    )
+    if not plan.get('writable'):
+        detail = '; '.join(plan.get('errors') or ['unknown'])
+        raise ValueError(f'Could not build an official PEACE workbook: {detail}')
+    fill_previous_values(formula_sheet, plan, cached_sheet)
+    out = apply_write_plan(formula_wb, formula_sheet, plan)
+    return out, plan
