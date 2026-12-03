@@ -320,9 +320,12 @@
             <div class="path-panel" id="panelAutomate">
                 <div class="section-label">Automate into existing official PEACE sheet</div>
                 <p class="hint" style="margin-bottom:14px;max-width:960px;">
-                    Writes mapped Classroom scores into the <strong>official</strong> PEACE workbook layout (type / WeekN / denominator columns)
-                    used by GCIHS Module B. Never submits to ISMS. Preview first, then download a populated .xlsx to Import/Replace in Google Sheets —
-                    or fetch the live sheet via the debugging browser when CDP is available.
+                    Plans mapped Classroom scores onto the <strong>official</strong> PEACE workbook
+                    (type / week / denominator columns) used by GCIHS Module B.
+                    Use <strong>one</strong> debugging browser window (Open once, then Fetch reuses it),
+                    or upload an Excel export. After preview, download the populated <code>.xlsx</code>
+                    and Import/Replace it into Google Sheets — Phase 1 does not push live into the online sheet,
+                    and never submits to ISMS.
                 </p>
 
                 <div class="auto-grid">
@@ -509,13 +512,19 @@
 
                 {% if peace_plan.writable %}
                 <div class="confirm-box stack">
-                    <p class="hint">Apply writes a populated official .xlsx for you to import into the PEACE Google Sheet (File → Import → Replace spreadsheet). This module never opens ISMS.</p>
+                    <p class="hint">
+                        <strong>Phase 1:</strong> Apply downloads a populated official <code>.xlsx</code> —
+                        it does <em>not</em> write live into Google Sheets.
+                        Next: open the same PEACE Google Sheet → File → Import → Upload →
+                        <strong>Replace current sheet</strong> (or Replace spreadsheet).
+                        This module never opens ISMS.
+                    </p>
                     <form method="POST" action="{{ url_for('score_sheet_peace_apply') }}" class="field-row">
                         <label style="flex:2;">Type <strong>POPULATE PEACE</strong> to confirm
                             <input type="text" name="confirm_phrase" autocomplete="off" placeholder="POPULATE PEACE" required>
                         </label>
                         <button type="submit" class="ps-btn ps-btn-primary" style="width:auto;align-self:flex-end;">
-                            <span class="material-icons-round">edit_note</span> Apply &amp; download populated xlsx
+                            <span class="material-icons-round">download</span> Apply &amp; download populated xlsx
                         </button>
                     </form>
                 </div>

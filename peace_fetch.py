@@ -1,8 +1,7 @@
 """Fetch an existing PEACE Google Sheet as Excel via a visible debugging browser.
 
-Uses Playwright persistent Chrome (headless=False) so staff always get a real
-window. Falls back to CDP on :9222 when already running. Staff can still upload
-a manual Excel export if browser automation is unavailable.
+Reuses one Chromium debugging profile on :9222. Open / Fetch attach to that
+session when it is already running instead of launching extra windows.
 """
 
 from __future__ import annotations
@@ -67,7 +66,7 @@ def _find_chrome() -> str | None:
 
 
 def _spawn_visible_chrome(open_url: str) -> dict:
-    """Force-launch a visible Chrome/Edge window with our debugging profile."""
+    """Launch the dedicated debugging Chrome/Edge once (only when CDP is down)."""
     exe = _find_chrome()
     if not exe:
         raise RuntimeError(
@@ -75,13 +74,14 @@ def _spawn_visible_chrome(open_url: str) -> dict:
             'Upload a PEACE Excel (.xlsx) export instead, or install Chrome/Edge.'
         )
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    # Do NOT pass --new-window every time: a second launch with the same
+    # user-data-dir opens another window. First launch opens the URL once.
     args = [
         exe,
         f'--remote-debugging-port={DEBUG_PORT}',
         f'--user-data-dir={str(PROFILE_DIR)}',
         '--no-first-run',
         '--no-default-browser-check',
-        '--new-window',
         '--start-maximized',
         open_url or 'about:blank',
     ]
@@ -92,7 +92,6 @@ def _spawn_visible_chrome(open_url: str) -> dict:
         'start_new_session': True,
     }
     if platform.system().lower() == 'windows':
-        # Detach so the Flask process does not keep the window hidden
         popen_kwargs['creationflags'] = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(
             subprocess, 'CREATE_NEW_PROCESS_GROUP', 0
         )
@@ -112,29 +111,41 @@ def _spawn_visible_chrome(open_url: str) -> dict:
     )
 
 
-def ensure_debug_browser(open_url: str | None = None, *, force_visible: bool = False) -> dict:
-    """Ensure a debugging browser is available.
-
-    When force_visible=True (Open / Fetch), always spawn/focus a visible window
-    with the PEACE URL instead of silently attaching to a stale CDP session.
-    """
-    url = open_url or 'about:blank'
-    if force_visible:
-        # Always try to open a visible window with the target URL.
-        # If Chrome already owns the profile, this typically focuses it / opens a window.
-        try:
-            return _spawn_visible_chrome(url)
-        except RuntimeError:
-            if cdp_available():
-                return {'connected': True, 'launched': False, 'port': DEBUG_PORT}
-            raise
+def ensure_debug_browser(open_url: str | None = None) -> dict:
+    """Reuse an existing debugging browser; launch only if CDP is not up."""
     if cdp_available():
         return {'connected': True, 'launched': False, 'port': DEBUG_PORT}
-    return _spawn_visible_chrome(url)
+    return _spawn_visible_chrome(open_url or 'about:blank')
+
+
+def _focus_sheet_page(context, sid: str, url: str):
+    """Reuse an existing tab for this sheet when possible; else open one tab."""
+    page = next((t for t in context.pages if sid in (t.url or '')), None)
+    if page is None:
+        # Prefer an about:blank / new tab over spawning another OS window
+        blank = next(
+            (
+                t for t in context.pages
+                if (t.url or '') in ('', 'about:blank', 'chrome://newtab/')
+            ),
+            None,
+        )
+        page = blank or (context.pages[0] if context.pages else context.new_page())
+    try:
+        page.bring_to_front()
+    except Exception:
+        pass
+    page.goto(url, wait_until='domcontentloaded', timeout=60000)
+    try:
+        page.bring_to_front()
+        page.evaluate('window.focus()')
+    except Exception:
+        pass
+    return page
 
 
 def _playwright_open(sid: str, *, download: bool = False):
-    """Open the PEACE sheet in a visible browser; optionally download Excel."""
+    """Attach to the single debugging browser and open (or download) the sheet."""
     from playwright.sync_api import sync_playwright, Error, TimeoutError as PWTimeout
 
     registered = load_links().get(sid)
@@ -142,41 +153,25 @@ def _playwright_open(sid: str, *, download: bool = False):
         raise ValueError('Register a PEACE Sheet first.')
     url = link_for(sid)
 
-    ensure_debug_browser(open_url=url, force_visible=True)
+    # Launch at most once; thereafter reuse CDP.
+    ensure_debug_browser(open_url=url)
 
     pw = sync_playwright().start()
-    browser = page = None
     try:
-        # Prefer attaching to the Chrome we just launched (real UI).
-        if cdp_available():
-            browser = pw.chromium.connect_over_cdp(CDP_URL, timeout=20000)
-            if not browser.contexts:
-                raise RuntimeError('No browser session found on the debugging port.')
-            context = browser.contexts[0]
-            page = next((t for t in context.pages if sid in (t.url or '')), None)
-            if page is None:
-                page = context.new_page()
-        else:
-            # Last resort: Playwright-owned visible Chromium
-            context = pw.chromium.launch_persistent_context(
-                str(PROFILE_DIR / 'pw_profile'),
-                headless=False,
-                channel='chrome' if _find_chrome() else None,
-                args=['--start-maximized'],
-                no_viewport=True,
+        if not cdp_available():
+            # Rare race: launch reported success earlier but CDP dropped.
+            ensure_debug_browser(open_url=url)
+        if not cdp_available():
+            raise RuntimeError(
+                'Debugging browser is not reachable. Click Open in browser once, '
+                'or upload a Microsoft Excel export instead.'
             )
-            page = context.pages[0] if context.pages else context.new_page()
 
-        try:
-            page.bring_to_front()
-        except Exception:
-            pass
-        page.goto(url, wait_until='domcontentloaded', timeout=60000)
-        try:
-            page.bring_to_front()
-            page.evaluate('window.focus()')
-        except Exception:
-            pass
+        browser = pw.chromium.connect_over_cdp(CDP_URL, timeout=20000)
+        if not browser.contexts:
+            raise RuntimeError('No browser session found on the debugging port.')
+        context = browser.contexts[0]
+        page = _focus_sheet_page(context, sid, url)
 
         host = urlsplit(page.url).hostname or ''
         path = urlsplit(page.url).path or ''
@@ -196,8 +191,8 @@ def _playwright_open(sid: str, *, download: bool = False):
             except Exception:
                 pass
             raise RuntimeError(
-                'A debugging browser window should be open (separate from your normal Chrome). '
-                'Sign into Google there, confirm the PEACE Sheet loads, then click Fetch again. '
+                'Debugging browser is open. Sign into Google in that window, '
+                'confirm the PEACE Sheet loads, then click Fetch again. '
                 'Or upload a Microsoft Excel export instead.'
             )
 
@@ -205,7 +200,9 @@ def _playwright_open(sid: str, *, download: bool = False):
             page.get_by_role('menuitem', name='File', exact=True).click(timeout=15000)
             page.get_by_role('menuitem', name=re.compile(r'^Download')).hover(timeout=10000)
             with page.expect_download(timeout=45000) as pending:
-                page.get_by_role('menuitem', name=re.compile(r'Microsoft Excel', re.I)).click(timeout=10000)
+                page.get_by_role('menuitem', name=re.compile(r'Microsoft Excel', re.I)).click(
+                    timeout=10000
+                )
             download_item = pending.value
             with tempfile.TemporaryDirectory(prefix='peace_') as tmp:
                 target = Path(tmp) / 'sheet.xlsx'
@@ -228,13 +225,10 @@ def _playwright_open(sid: str, *, download: bool = False):
 
 
 def open_peace_sheet(sid: str) -> dict:
-    """Launch a visible debugging browser and open the registered PEACE sheet."""
+    """Open/focus the PEACE sheet in the single debugging browser window."""
     registered = load_links().get(sid)
     if registered is None:
         raise ValueError('Register a PEACE Sheet first.')
-
-    # Always spawn/focus Chrome with the sheet URL first (visible window).
-    ensure_debug_browser(open_url=link_for(sid), force_visible=True)
 
     try:
         result = _playwright_open(sid, download=False)
@@ -248,42 +242,48 @@ def open_peace_sheet(sid: str) -> dict:
                 'opened': True,
                 'signed_in': True,
                 'message': (
-                    'Debugging browser window opened with the PEACE Sheet. '
-                    'Check the taskbar for a separate Chrome/Edge window if you do not see it. '
-                    'Then click Fetch via browser & preview.'
+                    'PEACE Sheet is open in the debugging browser. '
+                    'Reuse that same window — then click Fetch via browser & preview.'
                 ),
             }
         return {
             'opened': True,
             'signed_in': False,
             'message': (
-                'Debugging browser window opened (separate profile — not your normal Chrome). '
-                'Find it on the taskbar, sign into Google with your school account, '
-                'confirm the PEACE Sheet loads, then click Fetch via browser & preview.'
+                'Debugging browser opened (dedicated profile, not your normal Chrome). '
+                'Sign into Google there, confirm the PEACE Sheet loads, '
+                'then click Fetch via browser & preview. Do not open extra Chrome windows.'
             ),
         }
     except ImportError:
+        ensure_debug_browser(open_url=link_for(sid))
         return {
             'opened': True,
             'signed_in': False,
             'message': (
-                'Debugging browser launched. Sign into Google in that window, open the PEACE Sheet, '
+                'Debugging browser launched. Sign into Google in that window, '
                 'then use Fetch. (Install Playwright for automatic Excel download.)'
             ),
         }
     except Exception as exc:
+        # Still try a single launch so staff can sign in manually
+        try:
+            ensure_debug_browser(open_url=link_for(sid))
+        except Exception:
+            pass
         return {
             'opened': True,
             'signed_in': False,
             'message': (
-                f'Debugging browser launch attempted ({exc}). '
-                'Look for a new Chrome/Edge window on the taskbar, or upload the Excel export.'
+                f'Could not fully automate the browser ({exc}). '
+                'Use the existing debugging Chrome window if it opened, '
+                'or upload the Excel export.'
             ),
         }
 
 
 def fetch_peace_xlsx(sid: str) -> bytes:
-    """Download Microsoft Excel export via the visible debugging browser."""
+    """Download Microsoft Excel export via the same debugging browser (no new window)."""
     try:
         from playwright.sync_api import sync_playwright  # noqa: F401
     except ImportError as exc:
