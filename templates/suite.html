@@ -61,7 +61,8 @@
         <div class="nav-divider"></div>
         <a href="/" class="nav-item" data-tooltip="Home"><span class="material-icons-round">home</span></a>
         <a href="/suite" class="nav-item active" data-tooltip="Staff Suite"><span class="material-icons-round">hub</span></a>
-        <a href="/score-sheet" class="nav-item" data-tooltip="Score Sheet"><span class="material-icons-round">table_chart</span></a>
+        <a href="/score-sheet" class="nav-item" data-tooltip="Classroom → PEACE"><span class="material-icons-round">table_chart</span></a>
+        <a href="/results/" class="nav-item" data-tooltip="PEACE → ISMS"><span class="material-icons-round">sync_alt</span></a>
         <a href="/group-generator" class="nav-item" data-tooltip="Group Generator"><span class="material-icons-round">group_work</span></a>
         <a href="/student-picker" class="nav-item" data-tooltip="Student Picker"><span class="material-icons-round">how_to_reg</span></a>
         <a href="/pdf-extractor" class="nav-item" data-tooltip="PDF Extractor"><span class="material-icons-round">picture_as_pdf</span></a>
@@ -76,13 +77,13 @@
                     <span>Staff Suite</span>
                 </div>
                 <h1>Classroom / PEACE / <span style="background:linear-gradient(135deg,#10b981,#34d399);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;">ISMS</span></h1>
-                <p>One staff suite, two deliberate modules. Finish PEACE in Module A before ISMS in Module B.</p>
+                <p>One EduTools app, two deliberate stages. Finish PEACE in Stage A before ISMS in Stage B.</p>
             </div>
 
             <div class="order-box">
-                <strong>Order:</strong> Classroom Marks → <strong>Module A</strong> (map / download / automate PEACE)
-                → same PEACE sheet → <strong>Module B</strong> (audit → live ISMS).
-                Never feed Classroom CSVs into Module B. Never auto-submit ISMS from Module A.
+                <strong>Order:</strong> Classroom Marks → <strong>Stage A</strong> (map / download / automate PEACE)
+                → same PEACE sheet → <strong>Stage B</strong> (audit → live ISMS) — all inside this EduTools app.
+                Never feed Classroom CSVs into Stage B. Never auto-submit ISMS from Stage A.
             </div>
 
             <div class="status-strip">
@@ -100,23 +101,22 @@
 
             <div class="suite-grid">
                 <a class="suite-card" href="{{ url_for('score_sheet_upload') }}">
-                    <div class="mod-tag">Module A</div>
+                    <div class="mod-tag">Stage A</div>
                     <h2><span class="material-icons-round" style="color:#34d399;">table_chart</span> Classroom → PEACE</h2>
                     <p>Upload Classroom Marks, map slots, download official PEACE XLSX, or automate into the existing Google Sheet (preview → download / push cells).</p>
                     <span class="cta">Open Score Sheet <span class="material-icons-round" style="font-size:16px;">arrow_forward</span></span>
                 </a>
 
-                <a class="suite-card" href="{{ module_b_url }}" target="_blank" rel="noopener">
-                    <div class="mod-tag">Module B</div>
+                <a class="suite-card" href="{{ url_for('results.index') }}">
+                    <div class="mod-tag">Stage B</div>
                     <h2><span class="material-icons-round" style="color:#34d399;">sync_alt</span> PEACE → ISMS</h2>
-                    <p>Select the same saved PEACE sheet, fetch or upload, run a read-only audit, then live populate ISMS when approved.</p>
-                    <span class="cta">Open Module B ({{ module_b_url }}) <span class="material-icons-round" style="font-size:16px;">open_in_new</span></span>
+                    <p>Select the same saved PEACE sheet, fetch or upload, run a read-only audit, then live populate ISMS when approved — same EduTools process.</p>
+                    <span class="cta">Open PEACE → ISMS <span class="material-icons-round" style="font-size:16px;">arrow_forward</span></span>
                 </a>
             </div>
 
             <p class="hint">
-                If both apps run together, keep Module A on port {{ module_a_port }} and Module B on
-                <code>PORT={{ module_b_port_hint }}</code> (default Module B URL above).
+                One app on port {{ module_a_port }}. Start EduTools once — no second Module B server.
                 See <a href="{{ url_for('suite_runbook') }}" style="color:#34d399;">RUNBOOK.md</a> for the full staff path.
             </p>
         </div>

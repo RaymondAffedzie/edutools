@@ -74,7 +74,7 @@ class SuiteRouteTests(unittest.TestCase):
                 body = resp.get_data(as_text=True)
                 self.assertIn('Classroom → PEACE', body)
                 self.assertIn('PEACE → ISMS', body)
-                self.assertIn('http://127.0.0.1:5001', body)
+                self.assertIn('/results/', body)
                 self.assertIn('/score-sheet', body)
 
     def test_suite_runbook_served(self):
@@ -82,7 +82,7 @@ class SuiteRouteTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         body = resp.get_data(as_text=True)
         self.assertIn('Classroom → PEACE → ISMS', body)
-        self.assertIn('PORT=5001', body)
+        self.assertIn('/results/', body)
 
 
 if __name__ == '__main__':

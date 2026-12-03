@@ -9,6 +9,7 @@ import peace_links
 import peace_official
 import peace_fetch
 import peace_registry
+from results_automation import results_bp
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'edutools-dev-secret-2026')
@@ -18,8 +19,9 @@ app.config['SESSION_FILE_DIR'] = os.path.join(os.path.dirname(os.path.abspath(__
 os.makedirs(app.config['SESSION_FILE_DIR'], exist_ok=True)
 Session(app)
 
-# Module B default when EduTools occupies :5000
-MODULE_B_URL = os.environ.get('MODULE_B_URL', 'http://127.0.0.1:5001').rstrip('/')
+# Stage B (PEACE → ISMS) lives in-process under /results
+app.register_blueprint(results_bp)
+MODULE_B_URL = os.environ.get('MODULE_B_URL', '/results').rstrip('/') or '/results'
 
 _dl_store = {}
 # Larger binary blobs (PEACE xlsx) kept outside the Flask session cookie/files.
@@ -39,7 +41,7 @@ def index():
 
 @app.route('/suite')
 def suite_home():
-    """Phase 3 — single staff entry listing Module A + Module B."""
+    """Staff entry listing Stage A (Classroom→PEACE) and Stage B (PEACE→ISMS)."""
     port = int(os.environ.get('PORT', '5000'))
     return render_template(
         'suite.html',
@@ -47,8 +49,7 @@ def suite_home():
         cdp_port=getattr(peace_fetch, 'DEBUG_PORT', 9222),
         registry=peace_registry.registry_status(Path(__file__).resolve().parent),
         module_a_port=port,
-        module_b_url=MODULE_B_URL,
-        module_b_port_hint='5001',
+        module_b_url=url_for('results.index'),
     )
 
 
@@ -356,7 +357,7 @@ def score_sheet_export():
         peace_plan_rows=peace_official.plan_summary_rows(plan) if plan else [],
         cdp_ready=peace_fetch.cdp_available(),
         handoff_ready=bool(session.get('ss_peace_applied')),
-        module_b_url=MODULE_B_URL,
+        module_b_url=url_for('results.index'),
         registry_path=str(peace_links.registry_path()),
     )
 
@@ -693,7 +694,7 @@ def score_sheet_peace_apply():
             session['ss_peace_applied'] = True
             flash(
                 (result.get('message') or 'Assessment cells written to PEACE.')
-                + ' Next: continue to Module B with the same PEACE sheet.',
+                + ' Next: continue to Stage B (/results/) with the same PEACE sheet.',
                 'success',
             )
             return redirect(url_for('score_sheet_export'))

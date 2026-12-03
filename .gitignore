@@ -8,5 +8,8 @@ flask_session/
 .pytest_cache/
 my_peace_sheets.json
 edutools_peace_debug_profile/
+gcihs_*_debug_profile/
+uploads/
+browser_preference.json
 *.xlsx
 !templates/**/*.xlsx

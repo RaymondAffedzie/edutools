@@ -130,18 +130,25 @@ app.py                  # Main Flask application
 score_sheet.py          # Shared Classroom parser + PEACE/ISMS exporters
 peace_official.py       # Official PEACE layout plan/apply (Module B–compatible)
 peace_links.py          # Saved PEACE Google Sheet registry (shared suite path)
-peace_registry.py       # Shared Module A/B PEACE-link registry helpers
+peace_registry.py       # Shared Stage A/B PEACE-link registry helpers
 peace_fetch.py          # Optional CDP Excel download of a registered sheet
-SUITE.md                # Dual-module Classroom / PEACE / ISMS workflow
+results_automation.py   # Stage B blueprint (/results/) — PEACE → ISMS
+browser_manager.py      # Debugging browser / CDP for Stage B
+peace_connector.py      # Official PEACE analyze for Stage B
+peace_sync.py           # Live / audit ISMS populate from PEACE
+automation_engine.py    # Legacy workbook → ISMS path
+SUITE.md                # Dual-stage Classroom / PEACE / ISMS workflow
 RUNBOOK.md              # End-to-end staff runbook
-START_SUITE.sh/.cmd     # Launch Module A (:5000) + Module B (:5001)
+START_SUITE.sh/.cmd     # Start unified EduTools (Stage A + Stage B)
 requirements.txt        # Python dependencies
 static/
   css/
     style.css           # Global stylesheet
+  results/              # Stage B dashboard CSS/JS
 templates/
   index.html            # Landing page
-  suite.html            # Staff Suite home (Module A + Module B)
+  suite.html            # Staff Suite home (Stage A + Stage B)
+  results/index.html    # Stage B PEACE → ISMS UI
   group_generator.html  # Group Generator UI
   student_picker.html   # Student Picker UI
   score_sheet_upload.html
