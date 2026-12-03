@@ -41,7 +41,6 @@ def _sheet_id_in_url(page_url: str, sid: str) -> bool:
     match = _SHEET_PATH_RE.search(parts.path or '')
     if match:
         return match.group(1) == sid
-    # Fallback: id appears in the docs.google.com URL
     return sid in page_url
 
 
@@ -136,11 +135,29 @@ def remove(sid):
     save_links(data)
 
 
-def _find_sheet_page(browser, sid: str):
+def _iter_pages(browser):
     for context in browser.contexts:
         for tab in context.pages:
-            if _sheet_id_in_url(tab.url, sid):
-                return tab
+            yield context, tab
+
+
+def _find_sheet_page(browser, sid: str):
+    for _context, tab in _iter_pages(browser):
+        if _sheet_id_in_url(tab.url, sid):
+            return tab
+    return None
+
+
+def _first_page(browser):
+    for _context, tab in _iter_pages(browser):
+        return tab
+    return None
+
+
+def _context_with_pages(browser):
+    for context in browser.contexts:
+        if context.pages:
+            return context
     return None
 
 
@@ -154,86 +171,157 @@ def _browser_page_summary(browser) -> str:
     return '; '.join(parts) if parts else 'no Playwright contexts/pages'
 
 
-def _wait_for_new_page(browser, before_ids: set[int], timeout: float = 12.0):
+def _wait_until(predicate, timeout: float = 12.0, interval: float = 0.2):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        for context in browser.contexts:
-            for tab in context.pages:
-                if id(tab) not in before_ids:
-                    return tab
-        time.sleep(0.2)
+        value = predicate()
+        if value:
+            return value
+        time.sleep(interval)
     return None
 
 
-def _ensure_default_context(browser):
-    """Return a BrowserContext Playwright can open pages in."""
-    if browser.contexts:
-        return browser.contexts[0]
-    # Rare: debugging browser has Chrome targets but no Playwright context yet.
-    session = browser.new_browser_cdp_session()
-    session.send('Target.createTarget', {'url': 'about:blank'})
-    for _ in range(40):
-        if browser.contexts and browser.contexts[0].pages:
-            return browser.contexts[0]
-        time.sleep(0.25)
-    raise RuntimeError(
-        'Playwright connected to the debugging browser but could not obtain a browser '
-        'context. Close extra about:blank tabs, keep the Step 01 window window open, '
-        'then click Fetch and analyze again.'
-    )
+def _browser_cdp_session(browser):
+    return browser.new_browser_cdp_session()
+
+
+def _enable_target_auto_attach(session) -> None:
+    try:
+        session.send(
+            'Target.setAutoAttach',
+            {
+                'autoAttach': True,
+                'waitForDebuggerOnStart': False,
+                'flatten': True,
+            },
+        )
+    except Exception:
+        pass
+    try:
+        session.send('Target.setDiscoverTargets', {'discover': True})
+    except Exception:
+        pass
+
+
+def _adopt_cdp_page_targets(browser) -> int:
+    """Attach Playwright to existing Chrome page targets.
+
+    Step 01 often leaves Playwright with ``context[0]=0 tab(s)`` even though
+    Chrome shows ISMS/PEACE. Adopting via Target.attachToTarget exposes those
+    tabs as controllable Playwright pages.
+    """
+    session = _browser_cdp_session(browser)
+    _enable_target_auto_attach(session)
+    try:
+        result = session.send('Target.getTargets')
+    except Exception:
+        return 0
+
+    attached = 0
+    for info in result.get('targetInfos') or []:
+        if info.get('type') != 'page':
+            continue
+        target_id = info.get('targetId')
+        if not target_id:
+            continue
+        try:
+            session.send(
+                'Target.attachToTarget',
+                {'targetId': target_id, 'flatten': True},
+            )
+            attached += 1
+        except Exception:
+            continue
+
+    _wait_until(lambda: any(ctx.pages for ctx in browser.contexts), timeout=6.0)
+    return attached
+
+
+def _create_target_and_adopt(browser, url: str, sid: str):
+    """Create a Chrome page target and wait until Playwright can control it."""
+    before_ids = {id(tab) for _ctx, tab in _iter_pages(browser)}
+    session = _browser_cdp_session(browser)
+    _enable_target_auto_attach(session)
+
+    created = session.send('Target.createTarget', {'url': url})
+    target_id = (created or {}).get('targetId')
+    if target_id:
+        try:
+            session.send(
+                'Target.attachToTarget',
+                {'targetId': target_id, 'flatten': True},
+            )
+        except Exception:
+            pass
+
+    def _found():
+        for _ctx, tab in _iter_pages(browser):
+            if id(tab) not in before_ids:
+                return tab
+            if _sheet_id_in_url(tab.url, sid):
+                return tab
+        return None
+
+    return _wait_until(_found, timeout=15.0)
 
 
 def _open_peace_page_with_playwright(browser, sid: str, url: str):
-    """Open PEACE in a Playwright-owned tab (same window; ISMS tab stays put).
+    """Open PEACE in a Playwright-controllable tab (same window; keep ISMS)."""
+    _adopt_cdp_page_targets(browser)
 
-    Chrome tabs created with /json/new are visible in the window but often never
-    appear in Playwright's context.pages — that caused the about:blank loop.
-    Creating the tab through Playwright (or CDP Target.createTarget while
-    attached) keeps the page controllable for File → Download.
-    """
-    context = _ensure_default_context(browser)
-    before_ids = {id(tab) for ctx in browser.contexts for tab in ctx.pages}
+    existing = _find_sheet_page(browser, sid)
+    if existing is not None:
+        try:
+            existing.bring_to_front()
+        except Exception:
+            pass
+        if not _sheet_id_in_url(existing.url, sid):
+            existing.goto(url, wait_until='domcontentloaded', timeout=60000)
+        return existing
+
+    context = _context_with_pages(browser)
     new_page_error = None
+    if context is not None:
+        try:
+            page = context.new_page()
+            page.goto(url, wait_until='domcontentloaded', timeout=60000)
+            return page
+        except Exception as exc:
+            new_page_error = exc
 
-    # 1) Preferred: BrowserContext.new_page() on the existing default context.
-    try:
-        page = context.new_page()
-        page.goto(url, wait_until='domcontentloaded', timeout=60000)
+    page = _create_target_and_adopt(browser, url, sid)
+    if page is not None:
+        if not _sheet_id_in_url(page.url, sid) and not _is_google_sign_in(page.url):
+            page.goto(url, wait_until='domcontentloaded', timeout=60000)
         return page
-    except Exception as exc:
-        new_page_error = exc
 
-    # 2) Fallback: CDP Target.createTarget while Playwright is attached.
-    try:
-        session = browser.new_browser_cdp_session()
-        session.send('Target.createTarget', {'url': url})
-    except Exception as exc:
-        detail = _browser_page_summary(browser)
-        raise RuntimeError(
-            'Could not open a PEACE tab through Playwright. '
-            f'Keep the Step 01 debugging window open and retry Fetch. ({detail})'
-        ) from (new_page_error or exc)
+    # Re-adopt once more after createTarget — some Chromium builds bind late.
+    _adopt_cdp_page_targets(browser)
+    page = _find_sheet_page(browser, sid) or _first_page(browser)
+    if page is not None:
+        host = ''
+        try:
+            host = (urlsplit(page.url).hostname or '').lower()
+        except Exception:
+            host = ''
+        if host != 'isms.gcihs.edu.gh':
+            if not _sheet_id_in_url(page.url, sid):
+                page.goto(url, wait_until='domcontentloaded', timeout=60000)
+            return page
 
-    page = _wait_for_new_page(browser, before_ids, timeout=15.0)
-    if page is None:
-        # Target may have attached into an existing page list without a new id race;
-        # re-scan by sheet URL.
-        page = _find_sheet_page(browser, sid)
-    if page is None:
-        detail = _browser_page_summary(browser)
-        raise RuntimeError(
-            'Opened a PEACE target in the debugging browser, but Playwright did not '
-            f'receive a controllable page. Retry Fetch once. ({detail})'
-        ) from new_page_error
-
-    if not _sheet_id_in_url(page.url, sid):
-        page.goto(url, wait_until='domcontentloaded', timeout=60000)
-    return page
+    detail = _browser_page_summary(browser)
+    raise RuntimeError(
+        'Playwright connected but could not control a PEACE tab. '
+        'Close extra about:blank tabs, keep the Step 01 debugging window open with '
+        f'ISMS signed in, then click Fetch and analyze again. ({detail})'
+    ) from new_page_error
 
 
 def _attach_sheet_page(playwright, sid: str, url: str):
     """Connect over CDP and return a Playwright page on the PEACE sheet."""
     browser = connect_over_cdp(playwright, timeout=20000)
+    _adopt_cdp_page_targets(browser)
+
     page = _find_sheet_page(browser, sid)
     if page is not None:
         return browser, page
@@ -273,9 +361,8 @@ def fetch(sid):
 
     url = link_for(sid)
 
-    # Do not open tabs via Chrome /json/new here — those tabs show in the window
-    # but Playwright usually cannot control them (that caused the about:blank loop).
-    # Fetch creates a Playwright-owned PEACE tab beside the existing ISMS tab.
+    # Fetch adopts existing Chrome tabs into Playwright, then opens/controls a
+    # PEACE tab beside ISMS. Avoid Chrome /json/new as the primary path.
 
     with sync_playwright() as playwright:
         _browser, page = _attach_sheet_page(playwright, sid, url)
@@ -301,8 +388,6 @@ def fetch(sid):
                 'Confirm you can see the sheet grid there, then click Fetch and analyze again.'
             )
 
-        # Use the ordinary visible File > Download menu. If unavailable, stop;
-        # never try an alternate export route around an administrator restriction.
         try:
             page.get_by_role('menuitem', name='File', exact=True).click(timeout=15000)
             page.get_by_role('menuitem', name=re.compile(r'^Download')).hover(timeout=10000)
